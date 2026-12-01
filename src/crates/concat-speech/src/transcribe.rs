@@ -934,6 +934,9 @@ pub struct TranscribeRequest {
     pub source_start: f64,
     /// How much source the clip covers, in seconds (`duration * speed`).
     pub window: f64,
+    /// Whether the source samples must be reversed to match timeline playback.
+    #[serde(default)]
+    pub reverse: bool,
     /// Which model to use, e.g. "base.en".
     pub model_id: String,
     /// The language spoken, by whisper's code ("id", "de", ...; see
@@ -941,6 +944,15 @@ pub struct TranscribeRequest {
     /// English-only model hears English whatever this says.
     #[serde(default)]
     pub language: Option<String>,
+}
+
+
+/// Samples decoded from the source in the order the clip plays them.
+fn playback_order(mut samples: Vec<f32>, reverse: bool) -> Vec<f32> {
+    if reverse {
+        samples.reverse();
+    }
+    samples
 }
 
 struct LoadedModel {
@@ -1190,7 +1202,10 @@ impl Transcriber {
             },
         )
         .map_err(|error| error.to_string())?;
-        let samples = decoder.collect_f32().map_err(|error| error.to_string())?;
+        let samples = playback_order(
+            decoder.collect_f32().map_err(|error| error.to_string())?,
+            request.reverse,
+        );
         if samples.is_empty() {
             return Err("nothing to transcribe: the clip has no audio".into());
         }
@@ -1644,6 +1659,16 @@ mod tests {
     /// One Whisper line across two distant speech spans becomes two
     /// captions. The twenty seconds between them are never subtitled.
     #[test]
+    fn reverse_source_audio_is_heard_in_timeline_order() {
+        let samples = vec![0.0, 0.25, 0.5, 0.75, 1.0];
+        assert_eq!(playback_order(samples.clone(), false), samples);
+        assert_eq!(
+            playback_order(samples, true),
+            vec![1.0, 0.75, 0.5, 0.25, 0.0]
+        );
+    }
+
+    #[test]
     fn one_whisper_line_is_split_at_a_long_silence_between_speech_spans() {
         let speech = [(1.0, 2.0), (22.0, 23.0)];
         let captions = on_speech(
@@ -1745,6 +1770,7 @@ mod tests {
             audio_stream: None,
             source_start: 0.0,
             window: 1.0,
+            reverse: false,
             model_id: model.to_owned(),
             language: None,
         };
