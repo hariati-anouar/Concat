@@ -1641,6 +1641,7 @@ mod tests {
                     audio_stream: None,
                     source_start: 0.0,
                     window,
+                    reverse: false,
                     model_id,
                     language: std::env::var("CONCAT_CAPTION_LANGUAGE").ok(),
                 },
