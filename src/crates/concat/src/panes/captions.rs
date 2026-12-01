@@ -1407,7 +1407,7 @@ mod tests {
         assert!(
             (crate::doc_view::len_secs(cue.len)
                 - crate::doc_view::dur_secs(expected_end - expected_start))
-                .abs()
+            .abs()
                 < 1e-5,
             "caption duration follows the local speed, not the mean"
         );
