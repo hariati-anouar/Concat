@@ -114,8 +114,8 @@ struct Subject {
 fn caption_cue(segment: Segment, timing: &CaptionTiming) -> Option<Cue> {
     let (start, len) = match timing {
         CaptionTiming::Constant { start, speed } => (
-            doc_view::tick(*start + segment.start / speed),
-            doc_view::len(((segment.end - segment.start) / speed).max(0.2)),
+            doc_view::tick(*start + segment.start / *speed),
+            doc_view::len(((segment.end - segment.start) / *speed).max(0.2)),
         ),
         CaptionTiming::SourceMap {
             clip,
