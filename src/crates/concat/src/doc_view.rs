@@ -379,6 +379,49 @@ pub fn source_at(map: &TimeMap, c: Tick) -> Option<Tick> {
     None
 }
 
+/// The timeline tick that shows a source tick in an item's window.
+///
+/// Unlike dividing by the item's mean speed, this follows keyed speed curves
+/// as they accelerate or decelerate. The source map is monotone, so a binary
+/// search finds the content tick to the nearest document tick. Works in
+/// either playback direction.
+pub fn timeline_at_source(item: &Item, source: Tick) -> Option<Tick> {
+    let map = time_map(item)?;
+    let first = source_at(map, item.offset)?;
+    let last = source_at(map, item.offset + item.len)?;
+    if first == last || item.len.get() <= 0 {
+        return None;
+    }
+    let forward = last > first;
+    if (forward && (source < first || source > last))
+        || (!forward && (source > first || source < last))
+    {
+        return None;
+    }
+
+    let mut low = 0_i64;
+    let mut high = item.len.get();
+    while high - low > 1 {
+        let middle = low + (high - low) / 2;
+        let at = source_at(map, item.offset + TickDur::new(middle))?;
+        if (forward && at < source) || (!forward && at > source) {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    let low_source = source_at(map, item.offset + TickDur::new(low))?;
+    let high_source = source_at(map, item.offset + TickDur::new(high))?;
+    let into = if low_source.get().abs_diff(source.get())
+        <= high_source.get().abs_diff(source.get())
+    {
+        low
+    } else {
+        high
+    };
+    Some(item.start + TickDur::new(into))
+}
+
 /// Where in its source an item's window starts: its in-point. Zero for an
 /// item with no source.
 pub fn in_point(item: &Item) -> Tick {
@@ -1547,6 +1590,86 @@ pub mod bench {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn source_times_map_back_through_a_keyed_speed_curve() {
+        use concat_doc::commands::Command;
+        use concat_doc::model::{MediaKind, SpeedPoint};
+
+        let mut bench = bench::Bench::new();
+        let media = bench.add_media("ramp.wav", MediaKind::Audio, 10.0);
+        let id = bench.add_clip(media, bench.main_lane(), 2.0);
+        bench.apply(&Command::SetClipSpeedCurve {
+            item: id,
+            curve: Some(vec![
+                SpeedPoint {
+                    at: 0.0,
+                    speed: 0.5,
+                    slope: None,
+                },
+                SpeedPoint {
+                    at: 1.0,
+                    speed: 2.0,
+                    slope: None,
+                },
+            ]),
+            ripple: false,
+        });
+        let item = bench.doc().items.get(id).expect("the clip");
+        let map = time_map(item).expect("the clip's time map");
+        assert!(
+            matches!(map, TimeMap::Keyed { rest, .. } if matches!(rest[0].0, TimeCurve::Smooth { .. })),
+            "the test needs a changing-speed map"
+        );
+
+        for share in [0.0, 0.1, 0.25, 0.5, 0.75, 0.9, 1.0] {
+            let content = at_share(item, share);
+            let source = source_at(map, content).expect("source at the content tick");
+            let timeline = timeline_at_source(item, source).expect("inverse source mapping");
+            let expected = timeline_at(item, content);
+            assert!(
+                (timeline - expected).get().abs() <= 1,
+                "share {share}: mapped {timeline:?}, expected {expected:?}"
+            );
+        }
+
+        let quarter = at_share(item, 0.25);
+        let quarter_source = source_at(map, quarter).expect("quarter source");
+        let mean_speed = speed(item).abs();
+        let mean_based = secs(item.start) + (secs(quarter_source) - in_point_s(item)) / mean_speed;
+        assert!(
+            (mean_based - secs(timeline_at(item, quarter))).abs() > 0.1,
+            "the fixture must distinguish a curve from its mean speed"
+        );
+    }
+
+    #[test]
+    fn source_times_map_back_through_reverse_playback() {
+        use concat_doc::model::{MediaKind, Speed, TimeMap};
+
+        let mut bench = bench::Bench::new();
+        let media = bench.add_media("reverse.wav", MediaKind::Audio, 10.0);
+        let id = bench.add_clip(media, bench.main_lane(), 1.5);
+        let mut item = bench.doc().items.get(id).expect("the clip").clone();
+        if let Content::Media(cut) = &mut item.content {
+            cut.time = TimeMap::Linear {
+                src_in: tick(10.0),
+                speed: Speed::new(-1, 1).expect("reverse speed"),
+            };
+        } else {
+            panic!("the clip is media");
+        }
+
+        for source_seconds in [10.0, 8.0, 5.0, 1.0, 0.0] {
+            let source = tick(source_seconds);
+            let timeline = timeline_at_source(&item, source).expect("inverse reverse mapping");
+            let expected = item.start + TickDur::new(tick(10.0 - source_seconds).get());
+            assert!(
+                (timeline - expected).get().abs() <= 1,
+                "source {source_seconds}: mapped {timeline:?}, expected {expected:?}"
+            );
+        }
+    }
 
     #[test]
     fn seconds_come_back_as_the_ticks_they_name() {
