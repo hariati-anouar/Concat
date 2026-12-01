@@ -1656,8 +1656,6 @@ mod tests {
         }
     }
 
-    /// One Whisper line across two distant speech spans becomes two
-    /// captions. The twenty seconds between them are never subtitled.
     #[test]
     fn reverse_source_audio_is_heard_in_timeline_order() {
         let samples = vec![0.0, 0.25, 0.5, 0.75, 1.0];
@@ -1668,6 +1666,8 @@ mod tests {
         );
     }
 
+    /// One Whisper line across two distant speech spans becomes two
+    /// captions. The twenty seconds between them are never subtitled.
     #[test]
     fn one_whisper_line_is_split_at_a_long_silence_between_speech_spans() {
         let speech = [(1.0, 2.0), (22.0, 23.0)];
