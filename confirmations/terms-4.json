@@ -1,3 +1,12 @@
 {
-  "signedContributors": []
+  "signedContributors": [
+    {
+      "name": "hariati-anouar",
+      "id": 320747240,
+      "comment_id": 7322955589,
+      "created_at": "2026-12-01T19:31:22Z",
+      "repoId": 1477091884,
+      "pullRequestNo": 1
+    }
+  ]
 }
