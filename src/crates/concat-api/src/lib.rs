@@ -1281,9 +1281,17 @@ impl Api {
                 )));
             }
         };
-        let clip = {
+        let (clip, item) = {
             let session = self.session(path)?;
-            facts(&session.document(), clip_id)?
+            let document = session.document();
+            let clip = facts(&document, clip_id)?;
+            let item = document
+                .items
+                .get(clip.id)
+                .ok_or_else(|| ApiError::invalid(format!("no clip {clip_id} on the timeline")))?
+                .as_ref()
+                .clone();
+            (clip, item)
         };
         let heard: Vec<Heard> = segments
             .iter()
@@ -1293,19 +1301,19 @@ impl Api {
                 text: segment.text.clone(),
             })
             .collect();
-        let can_map = match &clip.item.content {
+        let can_map = match &item.content {
             dm::Content::Media(cut) => {
-                cut.time.source_of(clip.item.offset).is_some()
+                cut.time.source_of(item.offset).is_some()
                     && cut
                         .time
-                        .source_of(clip.item.offset + clip.item.len)
+                        .source_of(item.offset + item.len)
                         .is_some()
             }
             dm::Content::Nest(nest) => {
-                nest.time.source_of(clip.item.offset).is_some()
+                nest.time.source_of(item.offset).is_some()
                     && nest
                         .time
-                        .source_of(clip.item.offset + clip.item.len)
+                        .source_of(item.offset + item.len)
                         .is_some()
             }
             _ => false,
@@ -1323,8 +1331,8 @@ impl Api {
                         };
                         Tick::from_display_seconds(source)
                     };
-                    let start = timeline_at_source(&clip.item, source_at(stretch.start)?)?;
-                    let end = timeline_at_source(&clip.item, source_at(stretch.end)?)?;
+                    let start = timeline_at_source(&item, source_at(stretch.start)?)?;
+                    let end = timeline_at_source(&item, source_at(stretch.end)?)?;
                     let duration = (end - start).display_seconds();
                     if duration <= 0.0 {
                         return None;
@@ -2145,7 +2153,6 @@ enum ClipKind {
 /// A clip, in the seconds the API speaks.
 struct Facts {
     id: ItemId,
-    item: dm::Item,
     kind: Option<ClipKind>,
     media: Option<dm::Media>,
     stream: Option<u32>,
@@ -2237,7 +2244,6 @@ fn facts(document: &Model, clip_id: &str) -> Result<Facts, ApiError> {
     }
     Ok(Facts {
         id,
-        item: item.clone(),
         kind,
         media,
         stream,
