@@ -759,11 +759,10 @@ impl CaptionsPane {
             language_fixed: english_only,
             placement: self.placement as i32,
             size: self.size as i32,
-            min_words: self.min_words.max(1).min(MAX_CAPTION_WORDS) as i32,
+            min_words: self.min_words.clamp(1, MAX_CAPTION_WORDS) as i32,
             max_words: self
                 .max_words
-                .max(self.min_words.max(1))
-                .min(MAX_CAPTION_WORDS) as i32,
+                .clamp(self.min_words.clamp(1, MAX_CAPTION_WORDS), MAX_CAPTION_WORDS) as i32,
             running: self.running,
             progress: self.pace.floor,
             ceiling: self.pace.ceiling,
@@ -799,7 +798,7 @@ fn word_range_segments(segments: Vec<Segment>, min_words: usize, max_words: usiz
     const MAX_MERGE_GAP: f64 = 0.6;
 
     let min_words = min_words.clamp(1, MAX_CAPTION_WORDS);
-    let max_words = max_words.max(min_words).min(MAX_CAPTION_WORDS);
+    let max_words = max_words.clamp(min_words, MAX_CAPTION_WORDS);
     let split: Vec<Segment> = segments
         .into_iter()
         .flat_map(|segment| split_segment_words(segment, min_words, max_words))
