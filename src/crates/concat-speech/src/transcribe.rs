@@ -659,7 +659,10 @@ fn on_speech(start: f64, end: f64, text: String, speech: &[(f64, f64)]) -> Vec<S
         fractions.push((index, exact - whole as f64));
     }
     fractions.sort_by(|left, right| {
-        right.1.total_cmp(&left.1).then_with(|| left.0.cmp(&right.0))
+        right
+            .1
+            .total_cmp(&left.1)
+            .then_with(|| left.0.cmp(&right.0))
     });
     for (index, _) in fractions.into_iter().take(remaining - apportioned) {
         counts[index] += 1;
@@ -1661,12 +1664,7 @@ mod tests {
 
     #[test]
     fn one_matching_speech_span_clips_whisper_to_that_speech() {
-        let captions = on_speech(
-            0.0,
-            7.0,
-            "Hello there".to_owned(),
-            &[(3.07, 4.93)],
-        );
+        let captions = on_speech(0.0, 7.0, "Hello there".to_owned(), &[(3.07, 4.93)]);
         assert_eq!(captions.len(), 1);
         assert_eq!((captions[0].start, captions[0].end), (3.07, 4.93));
         assert_eq!(captions[0].text, "Hello there");
@@ -1674,12 +1672,7 @@ mod tests {
 
     #[test]
     fn whisper_timing_is_kept_when_no_speech_span_matches() {
-        let captions = on_speech(
-            40.0,
-            45.0,
-            "Still audible".to_owned(),
-            &[(0.0, 2.0)],
-        );
+        let captions = on_speech(40.0, 45.0, "Still audible".to_owned(), &[(0.0, 2.0)]);
         assert_eq!(captions.len(), 1);
         assert_eq!((captions[0].start, captions[0].end), (40.0, 45.0));
         assert_eq!(captions[0].text, "Still audible");
