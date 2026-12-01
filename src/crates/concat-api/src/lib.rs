@@ -1190,6 +1190,7 @@ impl Api {
                 audio_stream: clip.stream,
                 source_start: clip.source_start,
                 window: clip.duration * clip.speed,
+                reverse: clip.reverse,
                 language: (!concat_speech::transcribe::english_only(&model))
                     .then_some(language)
                     .flatten(),
@@ -2105,6 +2106,7 @@ struct Facts {
     duration: f64,
     source_start: f64,
     speed: f64,
+    reverse: bool,
 }
 
 /// The clip `clip_id` names, in seconds.
@@ -2114,8 +2116,8 @@ fn facts(document: &Model, clip_id: &str) -> Result<Facts, ApiError> {
     let item = document.items.get(id).ok_or_else(no_clip)?;
     let start = item.start.display_seconds();
     let duration = concat_doc::TickDur::from(item.len).display_seconds();
-    let (mut kind, mut media, mut stream, mut source_start, mut speed) =
-        (None, None, None, 0.0, 1.0);
+    let (mut kind, mut media, mut stream, mut source_start, mut speed, mut reverse) =
+        (None, None, None, 0.0, 1.0, false);
     if let dm::Content::Media(cut) = &item.content {
         let file = document
             .media
@@ -2140,6 +2142,7 @@ fn facts(document: &Model, clip_id: &str) -> Result<Facts, ApiError> {
             .source_of(item.offset + item.len)
             .map_or(from, |t| t.display_seconds());
         source_start = from.min(to);
+        reverse = to < from;
         if duration > 0.0 {
             speed = ((to - from) / duration).abs();
         }
@@ -2153,6 +2156,7 @@ fn facts(document: &Model, clip_id: &str) -> Result<Facts, ApiError> {
         duration,
         source_start,
         speed,
+        reverse,
     })
 }
 
