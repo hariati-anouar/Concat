@@ -2228,6 +2228,7 @@ mod accuracy {
                         audio_stream: None,
                         source_start: 0.0,
                         window: 3600.0,
+                        reverse: false,
                         model_id: model.to_owned(),
                         language,
                     };
@@ -2320,6 +2321,7 @@ mod real_audio {
             audio_stream: None,
             source_start: 0.0,
             window: 30.0,
+            reverse: false,
             model_id: "tiny.en".to_owned(),
             language: None,
         };
