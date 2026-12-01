@@ -1618,7 +1618,7 @@ mod tests {
         let item = bench.doc().items.get(id).expect("the clip");
         let map = time_map(item).expect("the clip's time map");
         assert!(
-            matches!(map, TimeMap::Keyed { rest, .. } if matches!(rest[0].0, TimeCurve::Smooth { .. })),
+            matches!(map, TimeMap::Keyed { rest, .. } if matches!(rest.first(), Some((TimeCurve::Smooth { .. }, _)))),
             "the test needs a changing-speed map"
         );
 
