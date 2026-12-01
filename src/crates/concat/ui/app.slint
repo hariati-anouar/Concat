@@ -459,6 +459,8 @@ export component App inherits Window {
     callback captions-text-edited(text: string);
     callback captions-model-changed(index: int);
     callback captions-language-changed(index: int);
+    callback captions-minimum-words-changed(index: int);
+    callback captions-maximum-words-changed(index: int);
     callback captions-placement-changed(index: int);
     callback captions-size-changed(index: int);
     callback captions-begin();
@@ -874,6 +876,8 @@ export component App inherits Window {
             text-edited(text) => { root.captions-text-edited(text); }
             model-changed(index) => { root.captions-model-changed(index); }
             language-changed(index) => { root.captions-language-changed(index); }
+            minimum-words-changed(index) => { root.captions-minimum-words-changed(index); }
+            maximum-words-changed(index) => { root.captions-maximum-words-changed(index); }
             placement-changed(index) => { root.captions-placement-changed(index); }
             size-changed(index) => { root.captions-size-changed(index); }
             begin => { root.captions-begin(); }
