@@ -596,7 +596,13 @@ impl CaptionsPane {
         // Read the full uninterrupted chain so Whisper does not restart at
         // every edit. Keyed speed curves stay on the single-item path.
         let chain = caption_source_chain(studio.committed(), &clip_id, &clip);
-        let speed = doc_view::speed(&clip);
+        // Whisper reads source audio forwards. For a clip that plays in
+        // reverse, decode its covered source interval from the low end and
+        // reverse the samples before transcription; the returned times then
+        // still increase from the clip's timeline start.
+        let source_speed = doc_view::speed(&clip);
+        let reverse = source_speed < 0.0;
+        let speed = source_speed.abs();
         let (caption_start, caption_source_start, window) = if chain.len() > 1 {
             let first = chain[0];
             let window = chain
@@ -610,15 +616,14 @@ impl CaptionsPane {
                 window,
             )
         } else {
-            let window = doc_view::covered(&clip).map_or_else(
-                || doc_view::len_s(&clip) * speed.abs(),
-                |(_, span)| doc_view::dur_secs(span).abs(),
+            let (source_start, window) = doc_view::covered(&clip).map_or_else(
+                || (doc_view::in_point_s(&clip), doc_view::len_s(&clip) * speed),
+                |(from, span)| {
+                    let start = if reverse { from + span } else { from };
+                    (doc_view::secs(start), doc_view::dur_secs(span).abs())
+                },
             );
-            (
-                doc_view::start_s(&clip),
-                doc_view::in_point_s(&clip),
-                window,
-            )
+            (doc_view::start_s(&clip), source_start, window)
         };
         let Some(media) = doc_view::media_of(studio.committed(), &clip).cloned() else {
             self.message = t("captions.clipHasNoFile");
@@ -640,6 +645,7 @@ impl CaptionsPane {
             audio_stream: stream,
             source_start: caption_source_start,
             window,
+            reverse,
             model_id: model.clone(),
             language: (!concat_speech::transcribe::english_only(&model))
                 .then(|| self.language.clone())
