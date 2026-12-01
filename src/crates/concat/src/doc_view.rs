@@ -1649,7 +1649,13 @@ mod tests {
         let mut bench = bench::Bench::new();
         let media = bench.add_media("reverse.wav", MediaKind::Audio, 10.0);
         let id = bench.add_clip(media, bench.main_lane(), 1.5);
-        let mut item = bench.doc().items.get(id).expect("the clip").as_ref().clone();
+        let mut item = bench
+            .doc()
+            .items
+            .get(id)
+            .expect("the clip")
+            .as_ref()
+            .clone();
         if let Content::Media(cut) = &mut item.content {
             cut.time = TimeMap::Linear {
                 src_in: tick(10.0),
