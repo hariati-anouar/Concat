@@ -412,13 +412,12 @@ pub fn timeline_at_source(item: &Item, source: Tick) -> Option<Tick> {
     }
     let low_source = source_at(map, item.offset + TickDur::new(low))?;
     let high_source = source_at(map, item.offset + TickDur::new(high))?;
-    let into = if low_source.get().abs_diff(source.get())
-        <= high_source.get().abs_diff(source.get())
-    {
-        low
-    } else {
-        high
-    };
+    let into =
+        if low_source.get().abs_diff(source.get()) <= high_source.get().abs_diff(source.get()) {
+            low
+        } else {
+            high
+        };
     Some(item.start + TickDur::new(into))
 }
 
