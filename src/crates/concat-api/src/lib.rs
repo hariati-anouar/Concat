@@ -43,9 +43,9 @@ use std::sync::{Arc, Mutex};
 
 use base64::Engine as _;
 use concat_core::Halt;
-use concat_doc::commands::Command as DocCommand;
+use concat_doc::commands::{Command as DocCommand, Cue};
 use concat_doc::model::{self as dm, ItemId, Model};
-use concat_doc::{AnyId, Document};
+use concat_doc::{AnyId, Document, Tick, TickDur, TickLen};
 use concat_effects::Catalogue;
 use concat_effects::manifest::Kind;
 use concat_export::{ExportClip, ExportRequest};
@@ -1281,10 +1281,9 @@ impl Api {
                 )));
             }
         };
-        let (start, speed) = {
+        let clip = {
             let session = self.session(path)?;
-            let clip = facts(&session.document(), clip_id)?;
-            (clip.start, clip.speed)
+            facts(&session.document(), clip_id)?
         };
         let heard: Vec<Heard> = segments
             .iter()
@@ -1294,9 +1293,52 @@ impl Api {
                 text: segment.text.clone(),
             })
             .collect();
-        let Some(command) =
-            place_captions(heard_cues(&heard, start, speed), (offset, font_size), None)
-        else {
+        let can_map = match &clip.item.content {
+            dm::Content::Media(cut) => {
+                cut.time.source_of(clip.item.offset).is_some()
+                    && cut.time.source_of(clip.item.offset + clip.item.len).is_some()
+            }
+            dm::Content::Nest(nest) => {
+                nest.time.source_of(clip.item.offset).is_some()
+                    && nest.time.source_of(clip.item.offset + clip.item.len).is_some()
+            }
+            _ => false,
+        };
+        let cues = if can_map {
+            heard
+                .iter()
+                .filter(|stretch| !stretch.text.trim().is_empty())
+                .filter_map(|stretch| {
+                    let source_at = |elapsed: f64| {
+                        let source = if clip.reverse {
+                            clip.source_start + clip.duration * clip.speed - elapsed
+                        } else {
+                            clip.source_start + elapsed
+                        };
+                        Tick::from_display_seconds(source)
+                    };
+                    let start =
+                        timeline_at_source(&clip.item, source_at(stretch.start)?)?;
+                    let end = timeline_at_source(&clip.item, source_at(stretch.end)?)?;
+                    let duration = (end - start).display_seconds();
+                    if duration <= 0.0 {
+                        return None;
+                    }
+                    let len = TickLen::try_from(
+                        Tick::from_display_seconds(duration.max(0.2))?.get(),
+                    )
+                    .ok()?;
+                    Some(Cue {
+                        start,
+                        len,
+                        words: stretch.text.trim().to_owned(),
+                    })
+                })
+                .collect()
+        } else {
+            heard_cues(&heard, clip.start, clip.speed)
+        };
+        let Some(command) = place_captions(cues, (offset, font_size), None) else {
             return Err(ApiError::invalid("there are no words to place"));
         };
         self.apply_doc(path, command)
@@ -2099,6 +2141,7 @@ enum ClipKind {
 /// A clip, in the seconds the API speaks.
 struct Facts {
     id: ItemId,
+    item: dm::Item,
     kind: Option<ClipKind>,
     media: Option<dm::Media>,
     stream: Option<u32>,
@@ -2107,6 +2150,47 @@ struct Facts {
     source_start: f64,
     speed: f64,
     reverse: bool,
+}
+
+/// The timeline tick that shows a source tick in an item's window, following
+/// its full time map rather than dividing by its mean speed.
+fn timeline_at_source(item: &dm::Item, source: Tick) -> Option<Tick> {
+    let map = match &item.content {
+        dm::Content::Media(cut) => &cut.time,
+        dm::Content::Nest(nest) => &nest.time,
+        _ => return None,
+    };
+    let first = map.source_of(item.offset)?;
+    let last = map.source_of(item.offset + item.len)?;
+    if first == last || item.len.get() <= 0 {
+        return None;
+    }
+    let forward = last > first;
+    if (forward && (source < first || source > last))
+        || (!forward && (source > first || source < last))
+    {
+        return None;
+    }
+    let mut low = 0_i64;
+    let mut high = item.len.get();
+    while high - low > 1 {
+        let middle = low + (high - low) / 2;
+        let at = map.source_of(item.offset + TickDur::new(middle))?;
+        if (forward && at < source) || (!forward && at > source) {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    let low_source = map.source_of(item.offset + TickDur::new(low))?;
+    let high_source = map.source_of(item.offset + TickDur::new(high))?;
+    let into =
+        if low_source.get().abs_diff(source.get()) <= high_source.get().abs_diff(source.get()) {
+            low
+        } else {
+            high
+        };
+    Some(item.start + TickDur::new(into))
 }
 
 /// The clip `clip_id` names, in seconds.
@@ -2149,6 +2233,7 @@ fn facts(document: &Model, clip_id: &str) -> Result<Facts, ApiError> {
     }
     Ok(Facts {
         id,
+        item: item.clone(),
         kind,
         media,
         stream,
