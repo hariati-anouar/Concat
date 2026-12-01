@@ -62,6 +62,8 @@ pub enum CaptionsMsg {
     /// Row in the language list: 0 is "Auto-detect", then
     /// [`concat_speech::transcribe::LANGUAGES`] in its order.
     LanguageChanged(i32),
+    MinimumWordsChanged(i32),
+    MaximumWordsChanged(i32),
     PlacementChanged(i32),
     SizeChanged(i32),
     /// Run the pass the sheet describes.
@@ -128,6 +130,9 @@ pub struct CaptionsPane {
     /// `Preferences::caption_language`, so a person who captions in
     /// Indonesian says so once. An English-only model ignores it.
     pub language: Option<String>,
+    /// Preferred lower and upper word counts for generated speech captions.
+    pub min_words: usize,
+    pub max_words: usize,
     /// 0 bottom, 1 centre, 2 top.
     pub placement: usize,
     /// 0 small, 1 medium, 2 large.
@@ -213,6 +218,15 @@ impl CaptionsPane {
                 studio.prefs.caption_language = self.language.clone();
                 studio.prefs.save(&studio.host.dirs);
             }
+            CaptionsMsg::MinimumWordsChanged(index) => {
+                self.min_words = word_count_at(index);
+                self.max_words = self.max_words.max(self.min_words).min(MAX_CAPTION_WORDS);
+                self.save_word_range(studio);
+            }
+            CaptionsMsg::MaximumWordsChanged(index) => {
+                self.max_words = word_count_at(index).max(self.min_words);
+                self.save_word_range(studio);
+            }
             CaptionsMsg::PlacementChanged(index) => {
                 self.placement = (index.max(0) as usize).min(2);
             }
@@ -239,6 +253,7 @@ impl CaptionsPane {
                 }
                 match result {
                     Ok(segments) => {
+                        let segments = word_range_segments(segments, self.min_words, self.max_words);
                         let Some(subject) = subject else {
                             return;
                         };
@@ -458,6 +473,17 @@ impl CaptionsPane {
                 .then(|| sources.first().map(|source| source.id.clone()))
                 .flatten()
         });
+        let min_words = studio
+            .prefs
+            .caption_min_words
+            .unwrap_or(2)
+            .clamp(1, MAX_CAPTION_WORDS as u8) as usize;
+        let max_words = (studio
+            .prefs
+            .caption_max_words
+            .unwrap_or(4)
+            .clamp(1, MAX_CAPTION_WORDS as u8) as usize)
+            .max(min_words);
         *self = CaptionsPane {
             open: true,
             from_voice,
@@ -472,6 +498,8 @@ impl CaptionsPane {
                 .filter(|code| language_row(Some(code)) > 0),
             placement: 0,
             size: 1,
+            min_words,
+            max_words,
             timings: std::mem::take(&mut self.timings),
             shown: self.shown,
             ..CaptionsPane::default()
@@ -499,6 +527,18 @@ impl CaptionsPane {
             CAPTION_OFFSETS[self.placement.min(2)],
             CAPTION_SIZES[self.size.min(2)],
         )
+    }
+
+    /// Saves the selected speech-caption word range in one preference update.
+    fn save_word_range(&self, studio: &mut Studio) {
+        studio.prefs.caption_min_words =
+            Some(self.min_words.clamp(1, MAX_CAPTION_WORDS) as u8);
+        studio.prefs.caption_max_words = Some(
+            self.max_words
+                .max(self.min_words)
+                .clamp(1, MAX_CAPTION_WORDS) as u8,
+        );
+        studio.prefs.save(&studio.host.dirs);
     }
 
     /// The script as titles, one after another from the playhead.
@@ -695,6 +735,8 @@ impl CaptionsPane {
             language_fixed: english_only,
             placement: self.placement as i32,
             size: self.size as i32,
+            min_words: self.min_words.max(1).min(MAX_CAPTION_WORDS) as i32,
+            max_words: self.max_words.max(self.min_words.max(1)).min(MAX_CAPTION_WORDS) as i32,
             running: self.running,
             progress: self.pace.floor,
             ceiling: self.pace.ceiling,
@@ -710,6 +752,107 @@ impl CaptionsPane {
             message: self.message.as_str().into(),
         }
     }
+}
+
+/// Maximum word count exposed by the speech-caption controls.
+const MAX_CAPTION_WORDS: usize = 12;
+
+/// Maps a zero-based Select row to its one-based word count.
+fn word_count_at(index: i32) -> usize {
+    usize::try_from(index)
+        .unwrap_or(0)
+        .saturating_add(1)
+        .clamp(1, MAX_CAPTION_WORDS)
+}
+
+/// Splits Whisper phrases into captions within the requested word range
+/// where possible. Whisper timestamps whole phrases, so split times are
+/// estimated from each group's share of the phrase's character count.
+fn word_range_segments(segments: Vec<Segment>, min_words: usize, max_words: usize) -> Vec<Segment> {
+    const MAX_MERGE_GAP: f64 = 0.6;
+
+    let min_words = min_words.clamp(1, MAX_CAPTION_WORDS);
+    let max_words = max_words.max(min_words).min(MAX_CAPTION_WORDS);
+    let split: Vec<Segment> = segments
+        .into_iter()
+        .flat_map(|segment| split_segment_words(segment, min_words, max_words))
+        .collect();
+    let mut output: Vec<Segment> = Vec::with_capacity(split.len());
+    let mut index = 0;
+
+    while index < split.len() {
+        let mut current = split[index].clone();
+        let current_words = current.text.split_whitespace().count();
+
+        // Whisper can leave a short phrase at the edge of a segment. Merge
+        // it only across a short pause and only when the maximum permits.
+        if current_words < min_words {
+            if let Some(next) = split.get(index + 1).filter(|next| {
+                next.start - current.end <= MAX_MERGE_GAP
+                    && current_words + next.text.split_whitespace().count() <= max_words
+            }) {
+                current.end = next.end;
+                current.text = format!("{} {}", current.text.trim(), next.text.trim());
+                index += 1;
+            } else if let Some(previous) = output.last_mut().filter(|previous| {
+                current.start - previous.end <= MAX_MERGE_GAP
+                    && previous.text.split_whitespace().count() + current_words <= max_words
+            }) {
+                previous.end = current.end;
+                previous.text = format!("{} {}", previous.text.trim(), current.text.trim());
+                index += 1;
+                continue;
+            }
+        }
+
+        output.push(current);
+        index += 1;
+    }
+    output
+}
+
+/// Divides one phrase into near-even word groups, with each group's time
+/// estimated by its share of the phrase's character count.
+fn split_segment_words(segment: Segment, min_words: usize, max_words: usize) -> Vec<Segment> {
+    let words: Vec<&str> = segment.text.split_whitespace().collect();
+    if words.is_empty() || words.len() <= max_words {
+        return vec![segment];
+    }
+
+    let fewest_groups = words.len().div_ceil(max_words);
+    let most_groups = (words.len() / min_words).max(1);
+    let average = (min_words + max_words) as f64 / 2.0;
+    let target_groups = (words.len() as f64 / average).round() as usize;
+    let groups = target_groups.clamp(fewest_groups, most_groups.max(fewest_groups));
+    let base = words.len() / groups;
+    let extra = words.len() % groups;
+    let weights: Vec<usize> = words.iter().map(|word| word.chars().count().max(1)).collect();
+    let total_weight: usize = weights.iter().sum();
+    let duration = segment.end - segment.start;
+    let mut word_at = 0usize;
+    let mut consumed_weight = 0usize;
+    let mut output = Vec::with_capacity(groups);
+
+    for group_at in 0..groups {
+        let count = base + usize::from(group_at < extra);
+        let end_word = word_at + count;
+        let text = words[word_at..end_word].join(" ");
+        let group_weight: usize = weights[word_at..end_word].iter().sum();
+        let start = if group_at == 0 {
+            segment.start
+        } else {
+            segment.start + duration * consumed_weight as f64 / total_weight as f64
+        };
+        consumed_weight += group_weight;
+        let end = if group_at + 1 == groups {
+            segment.end
+        } else {
+            segment.start + duration * consumed_weight as f64 / total_weight as f64
+        };
+        output.push(Segment { start, end, text });
+        word_at = end_word;
+    }
+    output
 }
 
 /// English, as the language list names it.
@@ -1000,11 +1143,58 @@ fn wrap_caption(sentence: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{script_captions, source_label};
+    use super::{script_captions, source_label, split_segment_words, word_range_segments};
+    use concat_speech::transcribe::Segment;
 
     /// A file's cues land as one edit, a short one and a two-line one
     /// kept as they were, and the captions written out read back as the
     /// file's own cues.
+    #[test]
+    fn speech_caption_groups_respect_the_selected_word_range() {
+        let split = split_segment_words(
+            Segment {
+                start: 1.0,
+                end: 7.0,
+                text: "One two three four five six seven eight nine".into(),
+            },
+            2,
+            4,
+        );
+        let counts: Vec<usize> = split
+            .iter()
+            .map(|segment| segment.text.split_whitespace().count())
+            .collect();
+        assert_eq!(counts, vec![3, 3, 3]);
+        assert_eq!(split.first().unwrap().start, 1.0);
+        assert_eq!(split.last().unwrap().end, 7.0);
+        assert!(split.windows(2).all(|pair| (pair[0].end - pair[1].start).abs() < 1e-9));
+    }
+
+    #[test]
+    fn short_nearby_phrases_merge_but_long_pauses_do_not() {
+        let result = word_range_segments(
+            vec![
+                Segment { start: 0.0, end: 0.4, text: "Hello".into() },
+                Segment { start: 0.5, end: 1.0, text: "there friend".into() },
+                Segment { start: 2.0, end: 2.2, text: "Stop".into() },
+            ],
+            2,
+            4,
+        );
+        assert_eq!(result.len(), 2);
+        assert_eq!(result[0].text, "Hello there friend");
+        assert_eq!((result[0].start, result[0].end), (0.0, 1.0));
+        assert_eq!(result[1].text, "Stop");
+    }
+
+    #[test]
+    fn word_range_is_clamped_to_one_through_twelve() {
+        assert_eq!(super::word_count_at(-1), 1);
+        assert_eq!(super::word_count_at(0), 1);
+        assert_eq!(super::word_count_at(11), 12);
+        assert_eq!(super::word_count_at(100), 12);
+    }
+
     #[test]
     fn imported_srt_preserves_short_cues_and_multiline_text() {
         let cues = crate::srt::parse(
