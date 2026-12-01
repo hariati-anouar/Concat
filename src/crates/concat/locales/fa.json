@@ -33,6 +33,8 @@
   "captions.importSrt": "وارد کردن SRT…",
   "captions.language": "زبان",
   "captions.loadingTheModel": "در حال بارگذاری مدل",
+  "captions.maximumWords": "حداکثر تعداد واژه",
+  "captions.minimumWords": "حداقل تعداد واژه",
   "captions.noCaptionsToExport": "هیچ زیرنویسی روی تایم‌لاین برای خروجی گرفتن نیست",
   "captions.noStylesMatch": "هیچ سبکی مطابقت ندارد",
   "captions.noSubtitlesInFile": "این فایل هیچ زیرنویسی ندارد",

@@ -33,6 +33,8 @@
   "captions.importSrt": "SRT ইমপোর্ট…",
   "captions.language": "ভাষা",
   "captions.loadingTheModel": "মডেল লোড হচ্ছে",
+  "captions.maximumWords": "সর্বোচ্চ শব্দসংখ্যা",
+  "captions.minimumWords": "সর্বনিম্ন শব্দসংখ্যা",
   "captions.noCaptionsToExport": "টাইমলাইনে এক্সপোর্ট করার মতো কোনো ক্যাপশন নেই",
   "captions.noStylesMatch": "কোনো স্টাইল মেলেনি",
   "captions.noSubtitlesInFile": "ফাইলটিতে কোনো সাবটাইটেল নেই",

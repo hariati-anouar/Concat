@@ -33,6 +33,8 @@
   "captions.importSrt": "Импорт SRT…",
   "captions.language": "Язык",
   "captions.loadingTheModel": "Загрузка модели",
+  "captions.maximumWords": "Максимум слов",
+  "captions.minimumWords": "Минимум слов",
   "captions.noCaptionsToExport": "На таймлайне нет субтитров для экспорта",
   "captions.noStylesMatch": "Нет подходящих стилей",
   "captions.noSubtitlesInFile": "В файле нет субтитров",

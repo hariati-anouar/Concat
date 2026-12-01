@@ -33,6 +33,8 @@
   "captions.importSrt": "SRT importeren…",
   "captions.language": "Taal",
   "captions.loadingTheModel": "Model laden",
+  "captions.maximumWords": "Maximumaantal woorden",
+  "captions.minimumWords": "Minimumaantal woorden",
   "captions.noCaptionsToExport": "Geen ondertitels op de tijdlijn om te exporteren",
   "captions.noStylesMatch": "Geen stijlen gevonden",
   "captions.noSubtitlesInFile": "Het bestand bevat geen ondertitels",

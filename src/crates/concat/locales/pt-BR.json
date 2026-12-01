@@ -33,6 +33,8 @@
   "captions.importSrt": "Importar SRT…",
   "captions.language": "Idioma",
   "captions.loadingTheModel": "Carregando o modelo",
+  "captions.maximumWords": "Número máximo de palavras",
+  "captions.minimumWords": "Número mínimo de palavras",
   "captions.noCaptionsToExport": "Não há legendas na linha do tempo para exportar",
   "captions.noStylesMatch": "Nenhum estilo corresponde",
   "captions.noSubtitlesInFile": "O arquivo não tem legendas",

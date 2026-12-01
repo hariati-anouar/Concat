@@ -33,6 +33,8 @@
   "captions.importSrt": "Impor SRT…",
   "captions.language": "Bahasa",
   "captions.loadingTheModel": "Memuat model",
+  "captions.maximumWords": "Jumlah kata maksimum",
+  "captions.minimumWords": "Jumlah kata minimum",
   "captions.noCaptionsToExport": "Tidak ada subtitel di timeline untuk diekspor",
   "captions.noStylesMatch": "Tidak ada gaya yang cocok",
   "captions.noSubtitlesInFile": "File ini tidak berisi subtitel",

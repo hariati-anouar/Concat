@@ -33,6 +33,8 @@
   "captions.importSrt": "导入 SRT…",
   "captions.language": "语言",
   "captions.loadingTheModel": "正在加载模型",
+  "captions.maximumWords": "最多字数",
+  "captions.minimumWords": "最少字数",
   "captions.noCaptionsToExport": "时间线上没有可导出的字幕",
   "captions.noStylesMatch": "没有匹配的样式",
   "captions.noSubtitlesInFile": "该文件中没有字幕",

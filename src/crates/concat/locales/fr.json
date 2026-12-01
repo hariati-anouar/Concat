@@ -33,6 +33,8 @@
   "captions.importSrt": "Importer un SRT…",
   "captions.language": "Langue",
   "captions.loadingTheModel": "Chargement du modèle",
+  "captions.maximumWords": "Nombre maximal de mots",
+  "captions.minimumWords": "Nombre minimal de mots",
   "captions.noCaptionsToExport": "Aucun sous-titre à exporter sur la timeline",
   "captions.noStylesMatch": "Aucun style ne correspond",
   "captions.noSubtitlesInFile": "Le fichier ne contient aucun sous-titre",

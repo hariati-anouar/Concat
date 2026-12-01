@@ -33,6 +33,8 @@
   "captions.importSrt": "Nhập SRT…",
   "captions.language": "Ngôn ngữ",
   "captions.loadingTheModel": "Đang tải mô hình",
+  "captions.maximumWords": "Số từ tối đa",
+  "captions.minimumWords": "Số từ tối thiểu",
   "captions.noCaptionsToExport": "Không có phụ đề nào trên timeline để xuất",
   "captions.noStylesMatch": "Không có kiểu nào khớp",
   "captions.noSubtitlesInFile": "Tệp không có phụ đề",

@@ -33,6 +33,8 @@
   "captions.importSrt": "SRT امپورٹ کریں…",
   "captions.language": "زبان",
   "captions.loadingTheModel": "ماڈل لوڈ ہو رہا ہے",
+  "captions.maximumWords": "زیادہ سے زیادہ الفاظ",
+  "captions.minimumWords": "کم از کم الفاظ",
   "captions.noCaptionsToExport": "ٹائم لائن پر ایکسپورٹ کرنے کے لیے کوئی کیپشن نہیں",
   "captions.noStylesMatch": "کوئی اسٹائل مماثل نہیں",
   "captions.noSubtitlesInFile": "اس فائل میں کوئی سب ٹائٹل نہیں",

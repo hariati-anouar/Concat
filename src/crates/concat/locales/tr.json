@@ -33,6 +33,8 @@
   "captions.importSrt": "SRT içe aktar…",
   "captions.language": "Dil",
   "captions.loadingTheModel": "Model yükleniyor",
+  "captions.maximumWords": "En fazla kelime",
+  "captions.minimumWords": "En az kelime",
   "captions.noCaptionsToExport": "Zaman çizelgesinde dışa aktarılacak altyazı yok",
   "captions.noStylesMatch": "Eşleşen stil yok",
   "captions.noSubtitlesInFile": "Dosyada altyazı yok",
