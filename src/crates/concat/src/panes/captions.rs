@@ -21,7 +21,7 @@ use std::sync::Arc;
 
 use concat_core::Halt;
 use concat_doc::commands::{Command, Cue};
-use concat_doc::model::{LaneId, Title};
+use concat_doc::model::{Content, Item, LaneId, TimeMap, Title};
 use concat_host::captions::{CAPTION_OFFSETS, CAPTION_SIZES, place_captions};
 
 use crate::doc_view::{self, Kind};
@@ -583,13 +583,42 @@ impl CaptionsPane {
     /// the sheet as it goes.
     fn run_sound(&mut self, studio: &mut Studio) {
         // The clip the panel shows, and no other: see `subject_clip`.
-        let Some(clip) = self
-            .subject_clip(studio, &sources(studio))
-            .and_then(|id| studio.clip(&id))
-            .cloned()
-        else {
+        let Some(clip_id) = self.subject_clip(studio, &sources(studio)) else {
             self.message = t("captions.clipNoLongerTimeline");
             return;
+        };
+        let Some(clip) = studio.clip(&clip_id).cloned() else {
+            self.message = t("captions.clipNoLongerTimeline");
+            return;
+        };
+
+        // A split leaves adjacent pieces of one source on the same lane.
+        // Read the full uninterrupted chain so Whisper does not restart at
+        // every edit. Keyed speed curves stay on the single-item path.
+        let chain = caption_source_chain(studio.committed(), &clip_id, &clip);
+        let speed = doc_view::speed(&clip);
+        let (caption_start, caption_source_start, window) = if chain.len() > 1 {
+            let first = chain[0];
+            let window = chain
+                .iter()
+                .filter_map(|piece| doc_view::covered(piece))
+                .map(|(_, span)| doc_view::dur_secs(span).abs())
+                .sum::<f64>();
+            (
+                doc_view::start_s(first),
+                doc_view::in_point_s(first),
+                window,
+            )
+        } else {
+            let window = doc_view::covered(&clip).map_or_else(
+                || doc_view::len_s(&clip) * speed.abs(),
+                |(_, span)| doc_view::dur_secs(span).abs(),
+            );
+            (
+                doc_view::start_s(&clip),
+                doc_view::in_point_s(&clip),
+                window,
+            )
         };
         let Some(media) = doc_view::media_of(studio.committed(), &clip).cloned() else {
             self.message = t("captions.clipHasNoFile");
@@ -599,11 +628,6 @@ impl CaptionsPane {
             concat_doc::model::Content::Media(cut) => cut.stream,
             _ => None,
         };
-        let speed = doc_view::speed(&clip);
-        let window = doc_view::covered(&clip).map_or_else(
-            || doc_view::len_s(&clip) * speed.abs(),
-            |(_, span)| doc_view::dur_secs(span).abs(),
-        );
         let Some((model, megabytes)) = installed(&studio.settings.transcribers)
             .get(self.model)
             .map(|model| (model.id.clone(), model.megabytes))
@@ -614,7 +638,7 @@ impl CaptionsPane {
         let request = concat_speech::transcribe::TranscribeRequest {
             path: media.path.clone(),
             audio_stream: stream,
-            source_start: doc_view::in_point_s(&clip),
+            source_start: caption_source_start,
             window,
             model_id: model.clone(),
             language: (!concat_speech::transcribe::english_only(&model))
@@ -644,7 +668,7 @@ impl CaptionsPane {
             (Stage::Working, windows * per_window),
         ]);
         self.subject = Some(Subject {
-            start: doc_view::start_s(&clip),
+            start: caption_start,
             speed,
             look: self.look(),
             model,
@@ -971,6 +995,112 @@ fn follow_selection(
     clip.filter(|id| sounds(id)).map(str::to_owned)
 }
 
+/// The source and timing of a constant-speed media item, in exact ticks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CaptionPiece {
+    media: String,
+    stream: Option<u32>,
+    take: String,
+    speed_num: i32,
+    speed_den: u32,
+    timeline_start: i64,
+    timeline_end: i64,
+    source_start: i64,
+    source_end: i64,
+}
+
+/// A media item that can safely be part of a single transcription request.
+/// Keyed time maps, reverse playback and enhanced copies are excluded.
+fn caption_piece(item: &Item) -> Option<CaptionPiece> {
+    let Content::Media(cut) = &item.content else {
+        return None;
+    };
+    if cut.enhanced.is_some() {
+        return None;
+    }
+    let TimeMap::Linear { speed, .. } = &cut.time else {
+        return None;
+    };
+    if speed.is_reverse() {
+        return None;
+    }
+    let (source_start, source_span) = doc_view::covered(item)?;
+    if source_span.get() <= 0 {
+        return None;
+    }
+    let source_end = source_start.get().checked_add(source_span.get())?;
+    Some(CaptionPiece {
+        media: format!("{:?}", cut.media),
+        stream: cut.stream,
+        take: format!("{:?}", cut.take),
+        speed_num: speed.num(),
+        speed_den: speed.den(),
+        timeline_start: item.start.get(),
+        timeline_end: item.end()?.get(),
+        source_start: source_start.get(),
+        source_end,
+    })
+}
+
+/// Two consecutive pieces touch on the timeline and in the same source run.
+fn caption_pieces_touch(left: &CaptionPiece, right: &CaptionPiece) -> bool {
+    left.media == right.media
+        && left.stream == right.stream
+        && left.take == right.take
+        && left.speed_num == right.speed_num
+        && left.speed_den == right.speed_den
+        && left.timeline_end == right.timeline_start
+        && left.source_end == right.source_start
+}
+
+/// The inclusive part of one lane's ordered item list connected to selected.
+fn caption_chain_bounds(pieces: &[Option<CaptionPiece>], selected: usize) -> (usize, usize) {
+    if selected >= pieces.len() || pieces[selected].is_none() {
+        return (selected, selected);
+    }
+    let mut first = selected;
+    while first > 0 {
+        let touches = pieces[first - 1]
+            .as_ref()
+            .zip(pieces[first].as_ref())
+            .is_some_and(|(left, right)| caption_pieces_touch(left, right));
+        if !touches {
+            break;
+        }
+        first -= 1;
+    }
+    let mut last = selected;
+    while last + 1 < pieces.len() {
+        let touches = pieces[last]
+            .as_ref()
+            .zip(pieces[last + 1].as_ref())
+            .is_some_and(|(left, right)| caption_pieces_touch(left, right));
+        if !touches {
+            break;
+        }
+        last += 1;
+    }
+    (first, last)
+}
+
+/// Finds the uninterrupted source chain containing the selected item.
+/// Only items on that item's lane are considered, so another use of the
+/// same file elsewhere on the timeline is never pulled in.
+fn caption_source_chain<'a>(
+    doc: &'a concat_doc::model::Model,
+    selected_id: &str,
+    selected: &'a Item,
+) -> Vec<&'a Item> {
+    let lane: Vec<_> = doc_view::on_lane(doc, selected.lane).collect();
+    let Some(selected_at) = lane.iter().position(|(id, _)| id.to_string() == selected_id) else {
+        return vec![selected];
+    };
+    let pieces: Vec<Option<CaptionPiece>> =
+        lane.iter().map(|(_, item)| caption_piece(item)).collect();
+    let (first, last) = caption_chain_bounds(&pieces, selected_at);
+    lane[first..=last].iter().map(|(_, item)| *item).collect()
+}
+
 /// A clip on the timeline whose voice can be captioned, as the sheet's
 /// list shows it.
 struct Source {
@@ -1146,9 +1276,7 @@ mod tests {
     use super::{script_captions, source_label, split_segment_words, word_range_segments};
     use concat_speech::transcribe::Segment;
 
-    /// A file's cues land as one edit, a short one and a two-line one
-    /// kept as they were, and the captions written out read back as the
-    /// file's own cues.
+    /// A long Whisper phrase is split into groups that fit the selected range.
     #[test]
     fn speech_caption_groups_respect_the_selected_word_range() {
         let split = split_segment_words(
@@ -1168,6 +1296,73 @@ mod tests {
         assert_eq!(split.first().unwrap().start, 1.0);
         assert_eq!(split.last().unwrap().end, 7.0);
         assert!(split.windows(2).all(|pair| (pair[0].end - pair[1].start).abs() < 1e-9));
+    }
+
+    fn piece(
+        media: &str,
+        stream: Option<u32>,
+        speed_num: i32,
+        speed_den: u32,
+        timeline_start: i64,
+        timeline_end: i64,
+        source_start: i64,
+        source_end: i64,
+    ) -> super::CaptionPiece {
+        super::CaptionPiece {
+            media: media.to_owned(),
+            stream,
+            take: "Whole".to_owned(),
+            speed_num,
+            speed_den,
+            timeline_start,
+            timeline_end,
+            source_start,
+            source_end,
+        }
+    }
+
+    #[test]
+    fn split_chain_is_found_from_either_end_and_stops_at_unrelated_use() {
+        let pieces = vec![
+            Some(piece("media-a", None, 1, 1, 0, 5, 0, 5)),
+            Some(piece("media-a", None, 1, 1, 5, 12, 5, 12)),
+            Some(piece("media-a", None, 1, 1, 20, 25, 12, 17)),
+        ];
+        assert_eq!(super::caption_chain_bounds(&pieces, 0), (0, 1));
+        assert_eq!(super::caption_chain_bounds(&pieces, 1), (0, 1));
+        assert_eq!(super::caption_chain_bounds(&pieces, 2), (2, 2));
+    }
+
+    #[test]
+    fn split_chain_rejects_media_stream_speed_and_timing_mismatches() {
+        let head = piece("media-a", Some(0), 1, 1, 0, 5, 0, 5);
+        let same = piece("media-a", Some(0), 1, 1, 5, 10, 5, 10);
+        let different_media = piece("media-b", Some(0), 1, 1, 5, 10, 5, 10);
+        let different_stream = piece("media-a", Some(1), 1, 1, 5, 10, 5, 10);
+        let different_speed = piece("media-a", Some(0), 2, 1, 5, 10, 5, 15);
+        let timeline_gap = piece("media-a", Some(0), 1, 1, 6, 11, 5, 10);
+        let source_gap = piece("media-a", Some(0), 1, 1, 5, 10, 6, 11);
+        for tail in [
+            different_media,
+            different_stream,
+            different_speed,
+            timeline_gap,
+            source_gap,
+        ] {
+            assert!(!super::caption_pieces_touch(&head, &tail));
+        }
+        assert!(super::caption_pieces_touch(&head, &same));
+    }
+
+    #[test]
+    fn unsupported_speed_curves_break_a_split_chain() {
+        let pieces = vec![
+            Some(piece("media-a", None, 1, 1, 0, 5, 0, 5)),
+            None,
+            Some(piece("media-a", None, 1, 1, 5, 10, 5, 10)),
+        ];
+        assert_eq!(super::caption_chain_bounds(&pieces, 0), (0, 0));
+        assert_eq!(super::caption_chain_bounds(&pieces, 2), (2, 2));
     }
 
     #[test]
