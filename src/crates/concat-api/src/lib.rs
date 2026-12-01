@@ -1304,17 +1304,11 @@ impl Api {
         let can_map = match &item.content {
             dm::Content::Media(cut) => {
                 cut.time.source_of(item.offset).is_some()
-                    && cut
-                        .time
-                        .source_of(item.offset + item.len)
-                        .is_some()
+                    && cut.time.source_of(item.offset + item.len).is_some()
             }
             dm::Content::Nest(nest) => {
                 nest.time.source_of(item.offset).is_some()
-                    && nest
-                        .time
-                        .source_of(item.offset + item.len)
-                        .is_some()
+                    && nest.time.source_of(item.offset + item.len).is_some()
             }
             _ => false,
         };
