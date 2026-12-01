@@ -90,7 +90,7 @@ enum CaptionTiming {
     Constant { start: f64, speed: f64 },
     /// A single clip may have a keyed speed curve, or play in reverse.
     SourceMap {
-        clip: Item,
+        clip: Box<Item>,
         source_start: f64,
         window: f64,
         reverse: bool,
@@ -102,7 +102,7 @@ impl CaptionTiming {
     fn timeline_start(&self) -> f64 {
         match self {
             Self::Constant { start, .. } => *start,
-            Self::SourceMap { clip, .. } => doc_view::start_s(clip),
+            Self::SourceMap { clip, .. } => doc_view::start_s(clip.as_ref()),
         }
     }
 }
@@ -141,8 +141,8 @@ fn caption_cue(segment: Segment, timing: &CaptionTiming) -> Option<Cue> {
                 };
                 doc_view::tick(source)
             };
-            let start = doc_view::timeline_at_source(clip, source_at(segment.start))?;
-            let end = doc_view::timeline_at_source(clip, source_at(segment.end))?;
+            let start = doc_view::timeline_at_source(clip.as_ref(), source_at(segment.start))?;
+            let end = doc_view::timeline_at_source(clip.as_ref(), source_at(segment.end))?;
             let duration = doc_view::dur_secs(end - start);
             if duration <= 0.0 {
                 return None;
@@ -684,7 +684,7 @@ impl CaptionsPane {
             }
         } else {
             CaptionTiming::SourceMap {
-                clip: clip.clone(),
+                clip: Box::new(clip.clone()),
                 source_start: caption_source_start,
                 window,
                 reverse,
@@ -1396,7 +1396,7 @@ mod tests {
             text: "A phrase".to_owned(),
         };
         let timing = super::CaptionTiming::SourceMap {
-            clip: clip.as_ref().clone(),
+            clip: Box::new(clip.as_ref().clone()),
             source_start,
             window: crate::doc_view::dur_secs(
                 crate::doc_view::covered(&clip)
