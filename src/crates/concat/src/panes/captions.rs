@@ -97,6 +97,16 @@ enum CaptionTiming {
     },
 }
 
+impl CaptionTiming {
+    /// Where this transcription's clip starts on the timeline, for logs.
+    fn timeline_start(&self) -> f64 {
+        match self {
+            Self::Constant { start, .. } => *start,
+            Self::SourceMap { clip, .. } => doc_view::start_s(clip),
+        }
+    }
+}
+
 /// The clip a transcription is running over, as the finished segments need it.
 #[derive(Clone, Debug)]
 struct Subject {
@@ -326,7 +336,7 @@ impl CaptionsPane {
                         } else {
                             log::info!(
                                 "captions: placed {count} captions from {:.2} s",
-                                subject.start
+                                subject.timing.timeline_start()
                             );
                             let _told = crate::studio::Asked::told();
                             studio.apply(Command::Batch {
