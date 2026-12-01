@@ -1389,7 +1389,9 @@ mod tests {
             clip: clip.clone(),
             source_start,
             window: crate::doc_view::dur_secs(
-                crate::doc_view::covered(&clip).expect("the source window").1,
+                crate::doc_view::covered(&clip)
+                    .expect("the source window")
+                    .1,
             ),
             reverse: false,
         };
