@@ -125,9 +125,9 @@ fn caption_cue(segment: Segment, timing: &CaptionTiming) -> Option<Cue> {
         } => {
             let source_at = |elapsed: f64| {
                 let source = if *reverse {
-                    source_start + window - elapsed
+                    *source_start + *window - elapsed
                 } else {
-                    source_start + elapsed
+                    *source_start + elapsed
                 };
                 doc_view::tick(source)
             };
@@ -1346,6 +1346,71 @@ mod tests {
     use concat_speech::transcribe::Segment;
 
     /// A long Whisper phrase is split into groups that fit the selected range.
+    #[test]
+    fn variable_speed_speech_captions_follow_the_source_map() {
+        use concat_doc::commands::Command;
+        use concat_doc::model::{MediaKind, SpeedPoint};
+
+        let mut bench = crate::doc_view::bench::Bench::new();
+        let media = bench.add_media("ramp.wav", MediaKind::Audio, 10.0);
+        let id = bench.add_clip(media, bench.main_lane(), 2.0);
+        bench.apply(&Command::SetClipSpeedCurve {
+            item: id,
+            curve: Some(vec![
+                SpeedPoint {
+                    at: 0.0,
+                    speed: 0.5,
+                    slope: None,
+                },
+                SpeedPoint {
+                    at: 1.0,
+                    speed: 2.0,
+                    slope: None,
+                },
+            ]),
+            ripple: false,
+        });
+        let clip = bench.doc().items.get(id).expect("the clip").clone();
+        let map = crate::doc_view::time_map(&clip).expect("the clip's time map");
+        let (from, _) = crate::doc_view::covered(&clip).expect("the source window");
+        let source_start = crate::doc_view::secs(from);
+        let source_at_share = |share| {
+            crate::doc_view::source_at(map, crate::doc_view::at_share(&clip, share))
+                .expect("source position")
+        };
+        let quarter = crate::doc_view::at_share(&clip, 0.25);
+        let half = crate::doc_view::at_share(&clip, 0.5);
+        let segment = Segment {
+            start: crate::doc_view::secs(source_at_share(0.25)) - source_start,
+            end: crate::doc_view::secs(source_at_share(0.5)) - source_start,
+            text: "A phrase".to_owned(),
+        };
+        let timing = super::CaptionTiming::SourceMap {
+            clip: clip.clone(),
+            source_start,
+            window: crate::doc_view::dur_secs(
+                crate::doc_view::covered(&clip).expect("the source window").1,
+            ),
+            reverse: false,
+        };
+        let cue = super::caption_cue(segment, &timing).expect("the caption maps to the timeline");
+        let expected_start = crate::doc_view::timeline_at(&clip, quarter);
+        let expected_end = crate::doc_view::timeline_at(&clip, half);
+        assert!(
+            (cue.start - expected_start).get().abs() <= 1,
+            "caption starts at {:?}, expected {:?}",
+            cue.start,
+            expected_start
+        );
+        assert!(
+            (crate::doc_view::len_secs(cue.len)
+                - crate::doc_view::dur_secs(expected_end - expected_start))
+                .abs()
+                < 1e-5,
+            "caption duration follows the local speed, not the mean"
+        );
+    }
+
     #[test]
     fn speech_caption_groups_respect_the_selected_word_range() {
         let split = split_segment_words(
