@@ -66,6 +66,9 @@ export struct CaptionsSheetData {
     placement: int,
     /// 0 Small, 1 Medium, 2 Large
     size: int,
+    /// Minimum and maximum words in generated speech captions.
+    min-words: int,
+    max-words: int,
     running: bool,
     /// 0..1: where the transcription surely is.
     progress: float,
@@ -100,6 +103,8 @@ export component CaptionsForm inherits VerticalLayout {
     callback text-edited(text: string);
     callback model-changed(index: int);
     callback language-changed(index: int);
+    callback minimum-words-changed(index: int);
+    callback maximum-words-changed(index: int);
     callback placement-changed(index: int);
     callback size-changed(index: int);
     callback begin();
@@ -164,6 +169,24 @@ export component CaptionsForm inherits VerticalLayout {
                     current: root.data.language;
                     enabled: !root.data.language-fixed && root.languages.length > 1;
                     changed(index) => { root.language-changed(index); }
+                }
+            }
+
+            if root.from-voice: DialogRow {
+                label: I18n.t("captions.minimumWords");
+                Select {
+                    options: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"];
+                    current: root.data.min-words - 1;
+                    changed(index) => { root.minimum-words-changed(index); }
+                }
+            }
+
+            if root.from-voice: DialogRow {
+                label: I18n.t("captions.maximumWords");
+                Select {
+                    options: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"];
+                    current: root.data.max-words - 1;
+                    changed(index) => { root.maximum-words-changed(index); }
                 }
             }
 
@@ -404,6 +427,8 @@ export component CaptionsDialog inherits Modal {
     callback text-edited(text: string);
     callback model-changed(index: int);
     callback language-changed(index: int);
+    callback minimum-words-changed(index: int);
+    callback maximum-words-changed(index: int);
     callback placement-changed(index: int);
     callback size-changed(index: int);
     callback begin();
@@ -426,6 +451,8 @@ export component CaptionsDialog inherits Modal {
         text-edited(text) => { root.text-edited(text); }
         model-changed(index) => { root.model-changed(index); }
         language-changed(index) => { root.language-changed(index); }
+        minimum-words-changed(index) => { root.minimum-words-changed(index); }
+        maximum-words-changed(index) => { root.maximum-words-changed(index); }
         placement-changed(index) => { root.placement-changed(index); }
         size-changed(index) => { root.size-changed(index); }
         begin => { root.begin(); }
