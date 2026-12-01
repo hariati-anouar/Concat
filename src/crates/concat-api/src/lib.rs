@@ -1296,11 +1296,17 @@ impl Api {
         let can_map = match &clip.item.content {
             dm::Content::Media(cut) => {
                 cut.time.source_of(clip.item.offset).is_some()
-                    && cut.time.source_of(clip.item.offset + clip.item.len).is_some()
+                    && cut
+                        .time
+                        .source_of(clip.item.offset + clip.item.len)
+                        .is_some()
             }
             dm::Content::Nest(nest) => {
                 nest.time.source_of(clip.item.offset).is_some()
-                    && nest.time.source_of(clip.item.offset + clip.item.len).is_some()
+                    && nest
+                        .time
+                        .source_of(clip.item.offset + clip.item.len)
+                        .is_some()
             }
             _ => false,
         };
@@ -1317,17 +1323,15 @@ impl Api {
                         };
                         Tick::from_display_seconds(source)
                     };
-                    let start =
-                        timeline_at_source(&clip.item, source_at(stretch.start)?)?;
+                    let start = timeline_at_source(&clip.item, source_at(stretch.start)?)?;
                     let end = timeline_at_source(&clip.item, source_at(stretch.end)?)?;
                     let duration = (end - start).display_seconds();
                     if duration <= 0.0 {
                         return None;
                     }
-                    let len = TickLen::try_from(
-                        Tick::from_display_seconds(duration.max(0.2))?.get(),
-                    )
-                    .ok()?;
+                    let len =
+                        TickLen::try_from(Tick::from_display_seconds(duration.max(0.2))?.get())
+                            .ok()?;
                     Some(Cue {
                         start,
                         len,
