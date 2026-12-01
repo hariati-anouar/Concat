@@ -932,7 +932,7 @@ pub struct TranscribeRequest {
     pub audio_stream: Option<u32>,
     /// Seconds into the file where the clip's source window begins.
     pub source_start: f64,
-    /// How much source the clip covers, in seconds (`duration * speed`).
+    /// The absolute source duration covered by the clip, in seconds.
     pub window: f64,
     /// Whether the source samples must be reversed to match timeline playback.
     #[serde(default)]
@@ -945,7 +945,6 @@ pub struct TranscribeRequest {
     #[serde(default)]
     pub language: Option<String>,
 }
-
 
 /// Samples decoded from the source in the order the clip plays them.
 fn playback_order(mut samples: Vec<f32>, reverse: bool) -> Vec<f32> {
