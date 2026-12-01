@@ -33,6 +33,8 @@
   "captions.importSrt": "ייבוא SRT…",
   "captions.language": "שפה",
   "captions.loadingTheModel": "טוען את המודל",
+  "captions.maximumWords": "מספר מילים מרבי",
+  "captions.minimumWords": "מספר מילים מינימלי",
   "captions.noCaptionsToExport": "אין כתוביות בציר הזמן לייצוא",
   "captions.noStylesMatch": "אין סגנונות תואמים",
   "captions.noSubtitlesInFile": "אין כתוביות בקובץ",

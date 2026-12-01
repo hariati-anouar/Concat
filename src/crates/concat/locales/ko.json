@@ -33,6 +33,8 @@
   "captions.importSrt": "SRT 가져오기…",
   "captions.language": "언어",
   "captions.loadingTheModel": "모델 불러오는 중",
+  "captions.maximumWords": "최대 단어 수",
+  "captions.minimumWords": "최소 단어 수",
   "captions.noCaptionsToExport": "타임라인에 내보낼 자막이 없습니다",
   "captions.noStylesMatch": "일치하는 스타일 없음",
   "captions.noSubtitlesInFile": "파일에 자막이 없습니다",

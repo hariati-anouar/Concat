@@ -1,0 +1,31 @@
+name: Auto Captions CI and Desktop Build
+
+# Keep the maintained branch honest on every push. The reusable workflows
+# are the upstream project's own checks and packaging steps, so we do not
+# maintain a second copy of the Windows dependency/staging logic here.
+on:
+  push:
+    branches:
+      - autocaptions
+  workflow_dispatch:
+
+concurrency:
+  group: autocaptions-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Format, lint and Rust tests
+    uses: ./.github/workflows/ci.yml
+    with:
+      ref: ${{ github.sha }}
+
+  build:
+    name: Desktop bundles and platform smoke tests
+    needs: test
+    uses: ./.github/workflows/build-app.yml
+    with:
+      ref: ${{ github.sha }}

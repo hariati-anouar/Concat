@@ -33,6 +33,8 @@
   "captions.importSrt": "SRT importálása…",
   "captions.language": "Nyelv",
   "captions.loadingTheModel": "A modell betöltése",
+  "captions.maximumWords": "Maximális szószám",
+  "captions.minimumWords": "Minimális szószám",
   "captions.noCaptionsToExport": "Nincs exportálható felirat az idővonalon",
   "captions.noStylesMatch": "Nincs egyező stílus",
   "captions.noSubtitlesInFile": "A fájlban nincsenek feliratok",

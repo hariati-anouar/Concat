@@ -33,6 +33,8 @@
   "captions.importSrt": "SRT इम्पोर्ट करें…",
   "captions.language": "भाषा",
   "captions.loadingTheModel": "मॉडल लोड हो रहा है",
+  "captions.maximumWords": "अधिकतम शब्द",
+  "captions.minimumWords": "न्यूनतम शब्द",
   "captions.noCaptionsToExport": "टाइमलाइन पर एक्सपोर्ट करने के लिए कोई कैप्शन नहीं है",
   "captions.noStylesMatch": "कोई स्टाइल मेल नहीं खाता",
   "captions.noSubtitlesInFile": "इस फ़ाइल में कोई सबटाइटल नहीं है",

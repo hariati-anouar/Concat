@@ -21,7 +21,7 @@ use std::sync::Arc;
 
 use concat_core::Halt;
 use concat_doc::commands::{Command, Cue};
-use concat_doc::model::{LaneId, Title};
+use concat_doc::model::{Content, Item, LaneId, TimeMap, Title};
 use concat_host::captions::{CAPTION_OFFSETS, CAPTION_SIZES, place_captions};
 
 use crate::doc_view::{self, Kind};
@@ -62,6 +62,8 @@ pub enum CaptionsMsg {
     /// Row in the language list: 0 is "Auto-detect", then
     /// [`concat_speech::transcribe::LANGUAGES`] in its order.
     LanguageChanged(i32),
+    MinimumWordsChanged(i32),
+    MaximumWordsChanged(i32),
     PlacementChanged(i32),
     SizeChanged(i32),
     /// Run the pass the sheet describes.
@@ -81,18 +83,78 @@ pub enum CaptionsMsg {
     ExportSrtTo(PathBuf),
 }
 
-/// The clip a transcription is running over, as the finished segments
-/// need it: where it starts on the timeline and how fast it plays.
+/// How the timestamps Whisper returns map back onto the timeline.
+#[derive(Clone, Debug)]
+enum CaptionTiming {
+    /// A joined chain has one constant rate across all its split pieces.
+    Constant { start: f64, speed: f64 },
+    /// A single clip may have a keyed speed curve, or play in reverse.
+    SourceMap {
+        clip: Box<Item>,
+        source_start: f64,
+        window: f64,
+        reverse: bool,
+    },
+}
+
+impl CaptionTiming {
+    /// Where this transcription's clip starts on the timeline, for logs.
+    fn timeline_start(&self) -> f64 {
+        match self {
+            Self::Constant { start, .. } => *start,
+            Self::SourceMap { clip, .. } => doc_view::start_s(clip.as_ref()),
+        }
+    }
+}
+
+/// The clip a transcription is running over, as the finished segments need it.
 #[derive(Clone, Debug)]
 struct Subject {
-    start: f64,
-    speed: f64,
+    timing: CaptionTiming,
     /// The look chosen when the run began.
     look: (f64, f64),
     /// The transcriber model, and the thirty-second windows whisper reads
     /// the sound in: what the run's timing is kept by.
     model: String,
     windows: f32,
+}
+
+/// A Whisper segment placed at its real timeline time, including keyed speed
+/// curves. Whisper timestamps are relative to the decoded source samples.
+fn caption_cue(segment: Segment, timing: &CaptionTiming) -> Option<Cue> {
+    let (start, len) = match timing {
+        CaptionTiming::Constant { start, speed } => (
+            doc_view::tick(*start + segment.start / *speed),
+            doc_view::len(((segment.end - segment.start) / *speed).max(0.2)),
+        ),
+        CaptionTiming::SourceMap {
+            clip,
+            source_start,
+            window,
+            reverse,
+        } => {
+            let source_at = |elapsed: f64| {
+                let source = if *reverse {
+                    *source_start + *window - elapsed
+                } else {
+                    *source_start + elapsed
+                };
+                doc_view::tick(source)
+            };
+            let start = doc_view::timeline_at_source(clip.as_ref(), source_at(segment.start))?;
+            let end = doc_view::timeline_at_source(clip.as_ref(), source_at(segment.end))?;
+            let duration = doc_view::dur_secs(end - start);
+            if duration <= 0.0 {
+                return None;
+            }
+            (start, doc_view::len(duration.max(0.2)))
+        }
+    };
+    Some(Cue {
+        start,
+        len,
+        words: segment.text.trim().to_owned(),
+    })
 }
 
 /// Seconds whisper takes over one thirty-second window, per megabyte of
@@ -128,6 +190,9 @@ pub struct CaptionsPane {
     /// `Preferences::caption_language`, so a person who captions in
     /// Indonesian says so once. An English-only model ignores it.
     pub language: Option<String>,
+    /// Preferred lower and upper word counts for generated speech captions.
+    pub min_words: usize,
+    pub max_words: usize,
     /// 0 bottom, 1 centre, 2 top.
     pub placement: usize,
     /// 0 small, 1 medium, 2 large.
@@ -213,6 +278,15 @@ impl CaptionsPane {
                 studio.prefs.caption_language = self.language.clone();
                 studio.prefs.save(&studio.host.dirs);
             }
+            CaptionsMsg::MinimumWordsChanged(index) => {
+                self.min_words = word_count_at(index);
+                self.max_words = self.max_words.max(self.min_words).min(MAX_CAPTION_WORDS);
+                self.save_word_range(studio);
+            }
+            CaptionsMsg::MaximumWordsChanged(index) => {
+                self.max_words = word_count_at(index).max(self.min_words);
+                self.save_word_range(studio);
+            }
             CaptionsMsg::PlacementChanged(index) => {
                 self.placement = (index.max(0) as usize).min(2);
             }
@@ -239,6 +313,8 @@ impl CaptionsPane {
                 }
                 match result {
                     Ok(segments) => {
+                        let segments =
+                            word_range_segments(segments, self.min_words, self.max_words);
                         let Some(subject) = subject else {
                             return;
                         };
@@ -247,15 +323,7 @@ impl CaptionsPane {
                         let cues: Vec<Cue> = segments
                             .into_iter()
                             .filter(|segment| !segment.text.trim().is_empty())
-                            .map(|segment| Cue {
-                                start: doc_view::tick(
-                                    subject.start + segment.start / subject.speed,
-                                ),
-                                len: doc_view::len(
-                                    ((segment.end - segment.start) / subject.speed).max(0.2),
-                                ),
-                                words: segment.text.trim().to_owned(),
-                            })
+                            .filter_map(|segment| caption_cue(segment, &subject.timing))
                             .collect();
                         let count = cues.len();
                         let commands: Vec<Command> = place_captions(cues, look, base.as_ref())
@@ -268,7 +336,7 @@ impl CaptionsPane {
                         } else {
                             log::info!(
                                 "captions: placed {count} captions from {:.2} s",
-                                subject.start
+                                subject.timing.timeline_start()
                             );
                             let _told = crate::studio::Asked::told();
                             studio.apply(Command::Batch {
@@ -458,6 +526,17 @@ impl CaptionsPane {
                 .then(|| sources.first().map(|source| source.id.clone()))
                 .flatten()
         });
+        let min_words = studio
+            .prefs
+            .caption_min_words
+            .unwrap_or(2)
+            .clamp(1, MAX_CAPTION_WORDS as u8) as usize;
+        let max_words = (studio
+            .prefs
+            .caption_max_words
+            .unwrap_or(4)
+            .clamp(1, MAX_CAPTION_WORDS as u8) as usize)
+            .max(min_words);
         *self = CaptionsPane {
             open: true,
             from_voice,
@@ -472,6 +551,8 @@ impl CaptionsPane {
                 .filter(|code| language_row(Some(code)) > 0),
             placement: 0,
             size: 1,
+            min_words,
+            max_words,
             timings: std::mem::take(&mut self.timings),
             shown: self.shown,
             ..CaptionsPane::default()
@@ -499,6 +580,17 @@ impl CaptionsPane {
             CAPTION_OFFSETS[self.placement.min(2)],
             CAPTION_SIZES[self.size.min(2)],
         )
+    }
+
+    /// Saves the selected speech-caption word range in one preference update.
+    fn save_word_range(&self, studio: &mut Studio) {
+        studio.prefs.caption_min_words = Some(self.min_words.clamp(1, MAX_CAPTION_WORDS) as u8);
+        studio.prefs.caption_max_words = Some(
+            self.max_words
+                .max(self.min_words)
+                .clamp(1, MAX_CAPTION_WORDS) as u8,
+        );
+        studio.prefs.save(&studio.host.dirs);
     }
 
     /// The script as titles, one after another from the playhead.
@@ -543,13 +635,60 @@ impl CaptionsPane {
     /// the sheet as it goes.
     fn run_sound(&mut self, studio: &mut Studio) {
         // The clip the panel shows, and no other: see `subject_clip`.
-        let Some(clip) = self
-            .subject_clip(studio, &sources(studio))
-            .and_then(|id| studio.clip(&id))
-            .cloned()
-        else {
+        let Some(clip_id) = self.subject_clip(studio, &sources(studio)) else {
             self.message = t("captions.clipNoLongerTimeline");
             return;
+        };
+        let Some(clip) = studio.clip(&clip_id).cloned() else {
+            self.message = t("captions.clipNoLongerTimeline");
+            return;
+        };
+
+        // A split leaves adjacent pieces of one source on the same lane.
+        // Read the full uninterrupted chain so Whisper does not restart at
+        // every edit. Keyed speed curves stay on the single-item path.
+        let chain = caption_source_chain(studio.committed(), &clip_id, &clip);
+        // Whisper reads source audio forwards. For a clip that plays in
+        // reverse, decode its covered source interval from the low end and
+        // reverse the samples before transcription; the returned times then
+        // still increase from the clip's timeline start.
+        let source_speed = doc_view::speed(&clip);
+        let reverse = source_speed < 0.0;
+        let speed = source_speed.abs();
+        let (caption_start, caption_source_start, window) = if chain.len() > 1 {
+            let first = chain[0];
+            let window = chain
+                .iter()
+                .filter_map(|piece| doc_view::covered(piece))
+                .map(|(_, span)| doc_view::dur_secs(span).abs())
+                .sum::<f64>();
+            (
+                doc_view::start_s(first),
+                doc_view::in_point_s(first),
+                window,
+            )
+        } else {
+            let (source_start, window) = doc_view::covered(&clip).map_or_else(
+                || (doc_view::in_point_s(&clip), doc_view::len_s(&clip) * speed),
+                |(from, span)| {
+                    let start = if reverse { from + span } else { from };
+                    (doc_view::secs(start), doc_view::dur_secs(span).abs())
+                },
+            );
+            (doc_view::start_s(&clip), source_start, window)
+        };
+        let timing = if chain.len() > 1 || doc_view::covered(&clip).is_none() {
+            CaptionTiming::Constant {
+                start: caption_start,
+                speed,
+            }
+        } else {
+            CaptionTiming::SourceMap {
+                clip: Box::new(clip.clone()),
+                source_start: caption_source_start,
+                window,
+                reverse,
+            }
         };
         let Some(media) = doc_view::media_of(studio.committed(), &clip).cloned() else {
             self.message = t("captions.clipHasNoFile");
@@ -559,11 +698,6 @@ impl CaptionsPane {
             concat_doc::model::Content::Media(cut) => cut.stream,
             _ => None,
         };
-        let speed = doc_view::speed(&clip);
-        let window = doc_view::covered(&clip).map_or_else(
-            || doc_view::len_s(&clip) * speed.abs(),
-            |(_, span)| doc_view::dur_secs(span).abs(),
-        );
         let Some((model, megabytes)) = installed(&studio.settings.transcribers)
             .get(self.model)
             .map(|model| (model.id.clone(), model.megabytes))
@@ -574,8 +708,9 @@ impl CaptionsPane {
         let request = concat_speech::transcribe::TranscribeRequest {
             path: media.path.clone(),
             audio_stream: stream,
-            source_start: doc_view::in_point_s(&clip),
+            source_start: caption_source_start,
             window,
+            reverse,
             model_id: model.clone(),
             language: (!concat_speech::transcribe::english_only(&model))
                 .then(|| self.language.clone())
@@ -604,8 +739,7 @@ impl CaptionsPane {
             (Stage::Working, windows * per_window),
         ]);
         self.subject = Some(Subject {
-            start: doc_view::start_s(&clip),
-            speed,
+            timing,
             look: self.look(),
             model,
             windows,
@@ -695,6 +829,11 @@ impl CaptionsPane {
             language_fixed: english_only,
             placement: self.placement as i32,
             size: self.size as i32,
+            min_words: self.min_words.clamp(1, MAX_CAPTION_WORDS) as i32,
+            max_words: self.max_words.clamp(
+                self.min_words.clamp(1, MAX_CAPTION_WORDS),
+                MAX_CAPTION_WORDS,
+            ) as i32,
             running: self.running,
             progress: self.pace.floor,
             ceiling: self.pace.ceiling,
@@ -710,6 +849,110 @@ impl CaptionsPane {
             message: self.message.as_str().into(),
         }
     }
+}
+
+/// Maximum word count exposed by the speech-caption controls.
+const MAX_CAPTION_WORDS: usize = 12;
+
+/// Maps a zero-based Select row to its one-based word count.
+fn word_count_at(index: i32) -> usize {
+    usize::try_from(index)
+        .unwrap_or(0)
+        .saturating_add(1)
+        .clamp(1, MAX_CAPTION_WORDS)
+}
+
+/// Splits Whisper phrases into captions within the requested word range
+/// where possible. Whisper timestamps whole phrases, so split times are
+/// estimated from each group's share of the phrase's character count.
+fn word_range_segments(segments: Vec<Segment>, min_words: usize, max_words: usize) -> Vec<Segment> {
+    const MAX_MERGE_GAP: f64 = 0.6;
+
+    let min_words = min_words.clamp(1, MAX_CAPTION_WORDS);
+    let max_words = max_words.clamp(min_words, MAX_CAPTION_WORDS);
+    let split: Vec<Segment> = segments
+        .into_iter()
+        .flat_map(|segment| split_segment_words(segment, min_words, max_words))
+        .collect();
+    let mut output: Vec<Segment> = Vec::with_capacity(split.len());
+    let mut index = 0;
+
+    while index < split.len() {
+        let mut current = split[index].clone();
+        let current_words = current.text.split_whitespace().count();
+
+        // Whisper can leave a short phrase at the edge of a segment. Merge
+        // it only across a short pause and only when the maximum permits.
+        if current_words < min_words {
+            if let Some(next) = split.get(index + 1).filter(|next| {
+                next.start - current.end <= MAX_MERGE_GAP
+                    && current_words + next.text.split_whitespace().count() <= max_words
+            }) {
+                current.end = next.end;
+                current.text = format!("{} {}", current.text.trim(), next.text.trim());
+                index += 1;
+            } else if let Some(previous) = output.last_mut().filter(|previous| {
+                current.start - previous.end <= MAX_MERGE_GAP
+                    && previous.text.split_whitespace().count() + current_words <= max_words
+            }) {
+                previous.end = current.end;
+                previous.text = format!("{} {}", previous.text.trim(), current.text.trim());
+                index += 1;
+                continue;
+            }
+        }
+
+        output.push(current);
+        index += 1;
+    }
+    output
+}
+
+/// Divides one phrase into near-even word groups, with each group's time
+/// estimated by its share of the phrase's character count.
+fn split_segment_words(segment: Segment, min_words: usize, max_words: usize) -> Vec<Segment> {
+    let words: Vec<&str> = segment.text.split_whitespace().collect();
+    if words.is_empty() || words.len() <= max_words {
+        return vec![segment];
+    }
+
+    let fewest_groups = words.len().div_ceil(max_words);
+    let most_groups = (words.len() / min_words).max(1);
+    let average = (min_words + max_words) as f64 / 2.0;
+    let target_groups = (words.len() as f64 / average).round() as usize;
+    let groups = target_groups.clamp(fewest_groups, most_groups.max(fewest_groups));
+    let base = words.len() / groups;
+    let extra = words.len() % groups;
+    let weights: Vec<usize> = words
+        .iter()
+        .map(|word| word.chars().count().max(1))
+        .collect();
+    let total_weight: usize = weights.iter().sum();
+    let duration = segment.end - segment.start;
+    let mut word_at = 0usize;
+    let mut consumed_weight = 0usize;
+    let mut output = Vec::with_capacity(groups);
+
+    for group_at in 0..groups {
+        let count = base + usize::from(group_at < extra);
+        let end_word = word_at + count;
+        let text = words[word_at..end_word].join(" ");
+        let group_weight: usize = weights[word_at..end_word].iter().sum();
+        let start = if group_at == 0 {
+            segment.start
+        } else {
+            segment.start + duration * consumed_weight as f64 / total_weight as f64
+        };
+        consumed_weight += group_weight;
+        let end = if group_at + 1 == groups {
+            segment.end
+        } else {
+            segment.start + duration * consumed_weight as f64 / total_weight as f64
+        };
+        output.push(Segment { start, end, text });
+        word_at = end_word;
+    }
+    output
 }
 
 /// English, as the language list names it.
@@ -826,6 +1069,115 @@ fn follow_selection(
         return Some(selected);
     }
     clip.filter(|id| sounds(id)).map(str::to_owned)
+}
+
+/// The source and timing of a constant-speed media item, in exact ticks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CaptionPiece {
+    media: String,
+    stream: Option<u32>,
+    take: String,
+    speed_num: i32,
+    speed_den: u32,
+    timeline_start: i64,
+    timeline_end: i64,
+    source_start: i64,
+    source_end: i64,
+}
+
+/// A media item that can safely be part of a single transcription request.
+/// Keyed time maps, reverse playback and enhanced copies are excluded.
+fn caption_piece(item: &Item) -> Option<CaptionPiece> {
+    let Content::Media(cut) = &item.content else {
+        return None;
+    };
+    if cut.enhanced.is_some() {
+        return None;
+    }
+    let TimeMap::Linear { speed, .. } = &cut.time else {
+        return None;
+    };
+    if speed.is_reverse() {
+        return None;
+    }
+    let (source_start, source_span) = doc_view::covered(item)?;
+    if source_span.get() <= 0 {
+        return None;
+    }
+    let source_end = source_start.get().checked_add(source_span.get())?;
+    Some(CaptionPiece {
+        media: format!("{:?}", cut.media),
+        stream: cut.stream,
+        take: format!("{:?}", cut.take),
+        speed_num: speed.num(),
+        speed_den: speed.den(),
+        timeline_start: item.start.get(),
+        timeline_end: item.end()?.get(),
+        source_start: source_start.get(),
+        source_end,
+    })
+}
+
+/// Two consecutive pieces touch on the timeline and in the same source run.
+fn caption_pieces_touch(left: &CaptionPiece, right: &CaptionPiece) -> bool {
+    left.media == right.media
+        && left.stream == right.stream
+        && left.take == right.take
+        && left.speed_num == right.speed_num
+        && left.speed_den == right.speed_den
+        && left.timeline_end == right.timeline_start
+        && left.source_end == right.source_start
+}
+
+/// The inclusive part of one lane's ordered item list connected to selected.
+fn caption_chain_bounds(pieces: &[Option<CaptionPiece>], selected: usize) -> (usize, usize) {
+    if selected >= pieces.len() || pieces[selected].is_none() {
+        return (selected, selected);
+    }
+    let mut first = selected;
+    while first > 0 {
+        let touches = pieces[first - 1]
+            .as_ref()
+            .zip(pieces[first].as_ref())
+            .is_some_and(|(left, right)| caption_pieces_touch(left, right));
+        if !touches {
+            break;
+        }
+        first -= 1;
+    }
+    let mut last = selected;
+    while last + 1 < pieces.len() {
+        let touches = pieces[last]
+            .as_ref()
+            .zip(pieces[last + 1].as_ref())
+            .is_some_and(|(left, right)| caption_pieces_touch(left, right));
+        if !touches {
+            break;
+        }
+        last += 1;
+    }
+    (first, last)
+}
+
+/// Finds the uninterrupted source chain containing the selected item.
+/// Only items on that item's lane are considered, so another use of the
+/// same file elsewhere on the timeline is never pulled in.
+fn caption_source_chain<'a>(
+    doc: &'a concat_doc::model::Model,
+    selected_id: &str,
+    selected: &'a Item,
+) -> Vec<&'a Item> {
+    let lane: Vec<_> = doc_view::on_lane(doc, selected.lane).collect();
+    let Some(selected_at) = lane
+        .iter()
+        .position(|(id, _)| id.to_string() == selected_id)
+    else {
+        return vec![selected];
+    };
+    let pieces: Vec<Option<CaptionPiece>> =
+        lane.iter().map(|(_, item)| caption_piece(item)).collect();
+    let (first, last) = caption_chain_bounds(&pieces, selected_at);
+    lane[first..=last].iter().map(|(_, item)| *item).collect()
 }
 
 /// A clip on the timeline whose voice can be captioned, as the sheet's
@@ -1000,11 +1352,206 @@ fn wrap_caption(sentence: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{script_captions, source_label};
+    use super::{script_captions, source_label, split_segment_words, word_range_segments};
+    use concat_speech::transcribe::Segment;
 
-    /// A file's cues land as one edit, a short one and a two-line one
-    /// kept as they were, and the captions written out read back as the
-    /// file's own cues.
+    /// A long Whisper phrase is split into groups that fit the selected range.
+    #[test]
+    fn variable_speed_speech_captions_follow_the_source_map() {
+        use concat_doc::commands::Command;
+        use concat_doc::model::{MediaKind, SpeedPoint};
+
+        let mut bench = crate::doc_view::bench::Bench::new();
+        let media = bench.add_media("ramp.wav", MediaKind::Audio, 10.0);
+        let id = bench.add_clip(media, bench.main_lane(), 2.0);
+        bench.apply(&Command::SetClipSpeedCurve {
+            item: id,
+            curve: Some(vec![
+                SpeedPoint {
+                    at: 0.0,
+                    speed: 0.5,
+                    slope: None,
+                },
+                SpeedPoint {
+                    at: 1.0,
+                    speed: 2.0,
+                    slope: None,
+                },
+            ]),
+            ripple: false,
+        });
+        let clip = bench.doc().items.get(id).expect("the clip").clone();
+        let map = crate::doc_view::time_map(&clip).expect("the clip's time map");
+        let (from, _) = crate::doc_view::covered(&clip).expect("the source window");
+        let source_start = crate::doc_view::secs(from);
+        let source_at_share = |share| {
+            crate::doc_view::source_at(map, crate::doc_view::at_share(&clip, share))
+                .expect("source position")
+        };
+        let quarter = crate::doc_view::at_share(&clip, 0.25);
+        let half = crate::doc_view::at_share(&clip, 0.5);
+        let segment = Segment {
+            start: crate::doc_view::secs(source_at_share(0.25)) - source_start,
+            end: crate::doc_view::secs(source_at_share(0.5)) - source_start,
+            text: "A phrase".to_owned(),
+        };
+        let timing = super::CaptionTiming::SourceMap {
+            clip: Box::new(clip.as_ref().clone()),
+            source_start,
+            window: crate::doc_view::dur_secs(
+                crate::doc_view::covered(&clip)
+                    .expect("the source window")
+                    .1,
+            ),
+            reverse: false,
+        };
+        let cue = super::caption_cue(segment, &timing).expect("the caption maps to the timeline");
+        let expected_start = crate::doc_view::timeline_at(&clip, quarter);
+        let expected_end = crate::doc_view::timeline_at(&clip, half);
+        assert!(
+            (cue.start - expected_start).get().abs() <= 1,
+            "caption starts at {:?}, expected {:?}",
+            cue.start,
+            expected_start
+        );
+        assert!(
+            (crate::doc_view::len_secs(cue.len)
+                - crate::doc_view::dur_secs(expected_end - expected_start))
+            .abs()
+                < 1e-5,
+            "caption duration follows the local speed, not the mean"
+        );
+    }
+
+    #[test]
+    fn speech_caption_groups_respect_the_selected_word_range() {
+        let split = split_segment_words(
+            Segment {
+                start: 1.0,
+                end: 7.0,
+                text: "One two three four five six seven eight nine".into(),
+            },
+            2,
+            4,
+        );
+        let counts: Vec<usize> = split
+            .iter()
+            .map(|segment| segment.text.split_whitespace().count())
+            .collect();
+        assert_eq!(counts, vec![3, 3, 3]);
+        assert_eq!(split.first().unwrap().start, 1.0);
+        assert_eq!(split.last().unwrap().end, 7.0);
+        assert!(
+            split
+                .windows(2)
+                .all(|pair| (pair[0].end - pair[1].start).abs() < 1e-9)
+        );
+    }
+
+    fn piece(
+        media: &str,
+        stream: Option<u32>,
+        speed_num: i32,
+        speed_den: u32,
+        timeline_start: i64,
+        timeline_end: i64,
+        source_start: i64,
+        source_end: i64,
+    ) -> super::CaptionPiece {
+        super::CaptionPiece {
+            media: media.to_owned(),
+            stream,
+            take: "Whole".to_owned(),
+            speed_num,
+            speed_den,
+            timeline_start,
+            timeline_end,
+            source_start,
+            source_end,
+        }
+    }
+
+    #[test]
+    fn split_chain_is_found_from_either_end_and_stops_at_unrelated_use() {
+        let pieces = vec![
+            Some(piece("media-a", None, 1, 1, 0, 5, 0, 5)),
+            Some(piece("media-a", None, 1, 1, 5, 12, 5, 12)),
+            Some(piece("media-a", None, 1, 1, 20, 25, 12, 17)),
+        ];
+        assert_eq!(super::caption_chain_bounds(&pieces, 0), (0, 1));
+        assert_eq!(super::caption_chain_bounds(&pieces, 1), (0, 1));
+        assert_eq!(super::caption_chain_bounds(&pieces, 2), (2, 2));
+    }
+
+    #[test]
+    fn split_chain_rejects_media_stream_speed_and_timing_mismatches() {
+        let head = piece("media-a", Some(0), 1, 1, 0, 5, 0, 5);
+        let same = piece("media-a", Some(0), 1, 1, 5, 10, 5, 10);
+        let different_media = piece("media-b", Some(0), 1, 1, 5, 10, 5, 10);
+        let different_stream = piece("media-a", Some(1), 1, 1, 5, 10, 5, 10);
+        let different_speed = piece("media-a", Some(0), 2, 1, 5, 10, 5, 15);
+        let timeline_gap = piece("media-a", Some(0), 1, 1, 6, 11, 5, 10);
+        let source_gap = piece("media-a", Some(0), 1, 1, 5, 10, 6, 11);
+        for tail in [
+            different_media,
+            different_stream,
+            different_speed,
+            timeline_gap,
+            source_gap,
+        ] {
+            assert!(!super::caption_pieces_touch(&head, &tail));
+        }
+        assert!(super::caption_pieces_touch(&head, &same));
+    }
+
+    #[test]
+    fn unsupported_speed_curves_break_a_split_chain() {
+        let pieces = vec![
+            Some(piece("media-a", None, 1, 1, 0, 5, 0, 5)),
+            None,
+            Some(piece("media-a", None, 1, 1, 5, 10, 5, 10)),
+        ];
+        assert_eq!(super::caption_chain_bounds(&pieces, 0), (0, 0));
+        assert_eq!(super::caption_chain_bounds(&pieces, 2), (2, 2));
+    }
+
+    #[test]
+    fn short_nearby_phrases_merge_but_long_pauses_do_not() {
+        let result = word_range_segments(
+            vec![
+                Segment {
+                    start: 0.0,
+                    end: 0.4,
+                    text: "Hello".into(),
+                },
+                Segment {
+                    start: 0.5,
+                    end: 1.0,
+                    text: "there friend".into(),
+                },
+                Segment {
+                    start: 2.0,
+                    end: 2.2,
+                    text: "Stop".into(),
+                },
+            ],
+            2,
+            4,
+        );
+        assert_eq!(result.len(), 2);
+        assert_eq!(result[0].text, "Hello there friend");
+        assert_eq!((result[0].start, result[0].end), (0.0, 1.0));
+        assert_eq!(result[1].text, "Stop");
+    }
+
+    #[test]
+    fn word_range_is_clamped_to_one_through_twelve() {
+        assert_eq!(super::word_count_at(-1), 1);
+        assert_eq!(super::word_count_at(0), 1);
+        assert_eq!(super::word_count_at(11), 12);
+        assert_eq!(super::word_count_at(100), 12);
+    }
+
     #[test]
     fn imported_srt_preserves_short_cues_and_multiline_text() {
         let cues = crate::srt::parse(

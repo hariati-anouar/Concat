@@ -33,6 +33,8 @@
   "captions.importSrt": "Importuj SRT…",
   "captions.language": "Język",
   "captions.loadingTheModel": "Ładowanie modelu",
+  "captions.maximumWords": "Maksymalna liczba słów",
+  "captions.minimumWords": "Minimalna liczba słów",
   "captions.noCaptionsToExport": "Na osi czasu nie ma napisów do eksportu",
   "captions.noStylesMatch": "Brak pasujących stylów",
   "captions.noSubtitlesInFile": "Plik nie zawiera napisów",

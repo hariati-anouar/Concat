@@ -33,6 +33,8 @@
   "captions.importSrt": "Uvezi SRT…",
   "captions.language": "Jezik",
   "captions.loadingTheModel": "Učitavanje modela",
+  "captions.maximumWords": "Maksimalan broj riječi",
+  "captions.minimumWords": "Minimalan broj riječi",
   "captions.noCaptionsToExport": "Na vremenskoj crti nema titlova za izvoz",
   "captions.noStylesMatch": "Nijedan stil ne odgovara",
   "captions.noSubtitlesInFile": "Datoteka nema titlova",

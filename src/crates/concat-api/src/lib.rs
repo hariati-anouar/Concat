@@ -43,9 +43,9 @@ use std::sync::{Arc, Mutex};
 
 use base64::Engine as _;
 use concat_core::Halt;
-use concat_doc::commands::Command as DocCommand;
+use concat_doc::commands::{Command as DocCommand, Cue};
 use concat_doc::model::{self as dm, ItemId, Model};
-use concat_doc::{AnyId, Document};
+use concat_doc::{AnyId, Document, Tick, TickDur, TickLen};
 use concat_effects::Catalogue;
 use concat_effects::manifest::Kind;
 use concat_export::{ExportClip, ExportRequest};
@@ -1190,6 +1190,7 @@ impl Api {
                 audio_stream: clip.stream,
                 source_start: clip.source_start,
                 window: clip.duration * clip.speed,
+                reverse: clip.reverse,
                 language: (!concat_speech::transcribe::english_only(&model))
                     .then_some(language)
                     .flatten(),
@@ -1280,10 +1281,17 @@ impl Api {
                 )));
             }
         };
-        let (start, speed) = {
+        let (clip, item) = {
             let session = self.session(path)?;
-            let clip = facts(&session.document(), clip_id)?;
-            (clip.start, clip.speed)
+            let document = session.document();
+            let clip = facts(&document, clip_id)?;
+            let item = document
+                .items
+                .get(clip.id)
+                .ok_or_else(|| ApiError::invalid(format!("no clip {clip_id} on the timeline")))?
+                .as_ref()
+                .clone();
+            (clip, item)
         };
         let heard: Vec<Heard> = segments
             .iter()
@@ -1293,9 +1301,50 @@ impl Api {
                 text: segment.text.clone(),
             })
             .collect();
-        let Some(command) =
-            place_captions(heard_cues(&heard, start, speed), (offset, font_size), None)
-        else {
+        let can_map = match &item.content {
+            dm::Content::Media(cut) => {
+                cut.time.source_of(item.offset).is_some()
+                    && cut.time.source_of(item.offset + item.len).is_some()
+            }
+            dm::Content::Nest(nest) => {
+                nest.time.source_of(item.offset).is_some()
+                    && nest.time.source_of(item.offset + item.len).is_some()
+            }
+            _ => false,
+        };
+        let cues = if can_map {
+            heard
+                .iter()
+                .filter(|stretch| !stretch.text.trim().is_empty())
+                .filter_map(|stretch| {
+                    let source_at = |elapsed: f64| {
+                        let source = if clip.reverse {
+                            clip.source_start + clip.duration * clip.speed - elapsed
+                        } else {
+                            clip.source_start + elapsed
+                        };
+                        Tick::from_display_seconds(source)
+                    };
+                    let start = timeline_at_source(&item, source_at(stretch.start)?)?;
+                    let end = timeline_at_source(&item, source_at(stretch.end)?)?;
+                    let duration = (end - start).display_seconds();
+                    if duration <= 0.0 {
+                        return None;
+                    }
+                    let len =
+                        TickLen::try_from(Tick::from_display_seconds(duration.max(0.2))?.get())
+                            .ok()?;
+                    Some(Cue {
+                        start,
+                        len,
+                        words: stretch.text.trim().to_owned(),
+                    })
+                })
+                .collect()
+        } else {
+            heard_cues(&heard, clip.start, clip.speed)
+        };
+        let Some(command) = place_captions(cues, (offset, font_size), None) else {
             return Err(ApiError::invalid("there are no words to place"));
         };
         self.apply_doc(path, command)
@@ -2105,6 +2154,48 @@ struct Facts {
     duration: f64,
     source_start: f64,
     speed: f64,
+    reverse: bool,
+}
+
+/// The timeline tick that shows a source tick in an item's window, following
+/// its full time map rather than dividing by its mean speed.
+fn timeline_at_source(item: &dm::Item, source: Tick) -> Option<Tick> {
+    let map = match &item.content {
+        dm::Content::Media(cut) => &cut.time,
+        dm::Content::Nest(nest) => &nest.time,
+        _ => return None,
+    };
+    let first = map.source_of(item.offset)?;
+    let last = map.source_of(item.offset + item.len)?;
+    if first == last || item.len.get() <= 0 {
+        return None;
+    }
+    let forward = last > first;
+    if (forward && (source < first || source > last))
+        || (!forward && (source > first || source < last))
+    {
+        return None;
+    }
+    let mut low = 0_i64;
+    let mut high = item.len.get();
+    while high - low > 1 {
+        let middle = low + (high - low) / 2;
+        let at = map.source_of(item.offset + TickDur::new(middle))?;
+        if (forward && at < source) || (!forward && at > source) {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    let low_source = map.source_of(item.offset + TickDur::new(low))?;
+    let high_source = map.source_of(item.offset + TickDur::new(high))?;
+    let into =
+        if low_source.get().abs_diff(source.get()) <= high_source.get().abs_diff(source.get()) {
+            low
+        } else {
+            high
+        };
+    Some(item.start + TickDur::new(into))
 }
 
 /// The clip `clip_id` names, in seconds.
@@ -2114,8 +2205,8 @@ fn facts(document: &Model, clip_id: &str) -> Result<Facts, ApiError> {
     let item = document.items.get(id).ok_or_else(no_clip)?;
     let start = item.start.display_seconds();
     let duration = concat_doc::TickDur::from(item.len).display_seconds();
-    let (mut kind, mut media, mut stream, mut source_start, mut speed) =
-        (None, None, None, 0.0, 1.0);
+    let (mut kind, mut media, mut stream, mut source_start, mut speed, mut reverse) =
+        (None, None, None, 0.0, 1.0, false);
     if let dm::Content::Media(cut) = &item.content {
         let file = document
             .media
@@ -2140,6 +2231,7 @@ fn facts(document: &Model, clip_id: &str) -> Result<Facts, ApiError> {
             .source_of(item.offset + item.len)
             .map_or(from, |t| t.display_seconds());
         source_start = from.min(to);
+        reverse = to < from;
         if duration > 0.0 {
             speed = ((to - from) / duration).abs();
         }
@@ -2153,6 +2245,7 @@ fn facts(document: &Model, clip_id: &str) -> Result<Facts, ApiError> {
         duration,
         source_start,
         speed,
+        reverse,
     })
 }
 

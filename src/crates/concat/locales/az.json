@@ -33,6 +33,8 @@
   "captions.importSrt": "SRT idxal et…",
   "captions.language": "Dil",
   "captions.loadingTheModel": "Model yüklənir",
+  "captions.maximumWords": "Maksimum söz sayı",
+  "captions.minimumWords": "Minimum söz sayı",
   "captions.noCaptionsToExport": "İxrac üçün zaman xəttində subtitr yoxdur",
   "captions.noStylesMatch": "Uyğun üslub yoxdur",
   "captions.noSubtitlesInFile": "Faylda subtitr yoxdur",

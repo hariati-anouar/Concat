@@ -33,6 +33,8 @@
   "captions.importSrt": "นำเข้า SRT…",
   "captions.language": "ภาษา",
   "captions.loadingTheModel": "กำลังโหลดโมเดล",
+  "captions.maximumWords": "จำนวนคำสูงสุด",
+  "captions.minimumWords": "จำนวนคำขั้นต่ำ",
   "captions.noCaptionsToExport": "ไม่มีคำบรรยายบนไทม์ไลน์ให้ส่งออก",
   "captions.noStylesMatch": "ไม่มีสไตล์ที่ตรงกัน",
   "captions.noSubtitlesInFile": "ไฟล์นี้ไม่มีคำบรรยาย",
