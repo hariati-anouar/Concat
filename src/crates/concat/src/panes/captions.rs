@@ -762,7 +762,10 @@ impl CaptionsPane {
             min_words: self.min_words.clamp(1, MAX_CAPTION_WORDS) as i32,
             max_words: self
                 .max_words
-                .clamp(self.min_words.clamp(1, MAX_CAPTION_WORDS), MAX_CAPTION_WORDS) as i32,
+                .clamp(
+                    self.min_words.clamp(1, MAX_CAPTION_WORDS),
+                    MAX_CAPTION_WORDS,
+                ) as i32,
             running: self.running,
             progress: self.pace.floor,
             ceiling: self.pace.ceiling,
