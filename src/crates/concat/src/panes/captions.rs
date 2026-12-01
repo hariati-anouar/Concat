@@ -253,7 +253,8 @@ impl CaptionsPane {
                 }
                 match result {
                     Ok(segments) => {
-                        let segments = word_range_segments(segments, self.min_words, self.max_words);
+                        let segments =
+                            word_range_segments(segments, self.min_words, self.max_words);
                         let Some(subject) = subject else {
                             return;
                         };
@@ -531,8 +532,7 @@ impl CaptionsPane {
 
     /// Saves the selected speech-caption word range in one preference update.
     fn save_word_range(&self, studio: &mut Studio) {
-        studio.prefs.caption_min_words =
-            Some(self.min_words.clamp(1, MAX_CAPTION_WORDS) as u8);
+        studio.prefs.caption_min_words = Some(self.min_words.clamp(1, MAX_CAPTION_WORDS) as u8);
         studio.prefs.caption_max_words = Some(
             self.max_words
                 .max(self.min_words)
@@ -760,7 +760,10 @@ impl CaptionsPane {
             placement: self.placement as i32,
             size: self.size as i32,
             min_words: self.min_words.max(1).min(MAX_CAPTION_WORDS) as i32,
-            max_words: self.max_words.max(self.min_words.max(1)).min(MAX_CAPTION_WORDS) as i32,
+            max_words: self
+                .max_words
+                .max(self.min_words.max(1))
+                .min(MAX_CAPTION_WORDS) as i32,
             running: self.running,
             progress: self.pace.floor,
             ceiling: self.pace.ceiling,
@@ -850,7 +853,10 @@ fn split_segment_words(segment: Segment, min_words: usize, max_words: usize) -> 
     let groups = target_groups.clamp(fewest_groups, most_groups.max(fewest_groups));
     let base = words.len() / groups;
     let extra = words.len() % groups;
-    let weights: Vec<usize> = words.iter().map(|word| word.chars().count().max(1)).collect();
+    let weights: Vec<usize> = words
+        .iter()
+        .map(|word| word.chars().count().max(1))
+        .collect();
     let total_weight: usize = weights.iter().sum();
     let duration = segment.end - segment.start;
     let mut word_at = 0usize;
@@ -1092,7 +1098,10 @@ fn caption_source_chain<'a>(
     selected: &'a Item,
 ) -> Vec<&'a Item> {
     let lane: Vec<_> = doc_view::on_lane(doc, selected.lane).collect();
-    let Some(selected_at) = lane.iter().position(|(id, _)| id.to_string() == selected_id) else {
+    let Some(selected_at) = lane
+        .iter()
+        .position(|(id, _)| id.to_string() == selected_id)
+    else {
         return vec![selected];
     };
     let pieces: Vec<Option<CaptionPiece>> =
@@ -1295,7 +1304,11 @@ mod tests {
         assert_eq!(counts, vec![3, 3, 3]);
         assert_eq!(split.first().unwrap().start, 1.0);
         assert_eq!(split.last().unwrap().end, 7.0);
-        assert!(split.windows(2).all(|pair| (pair[0].end - pair[1].start).abs() < 1e-9));
+        assert!(
+            split
+                .windows(2)
+                .all(|pair| (pair[0].end - pair[1].start).abs() < 1e-9)
+        );
     }
 
     fn piece(
@@ -1369,9 +1382,21 @@ mod tests {
     fn short_nearby_phrases_merge_but_long_pauses_do_not() {
         let result = word_range_segments(
             vec![
-                Segment { start: 0.0, end: 0.4, text: "Hello".into() },
-                Segment { start: 0.5, end: 1.0, text: "there friend".into() },
-                Segment { start: 2.0, end: 2.2, text: "Stop".into() },
+                Segment {
+                    start: 0.0,
+                    end: 0.4,
+                    text: "Hello".into(),
+                },
+                Segment {
+                    start: 0.5,
+                    end: 1.0,
+                    text: "there friend".into(),
+                },
+                Segment {
+                    start: 2.0,
+                    end: 2.2,
+                    text: "Stop".into(),
+                },
             ],
             2,
             4,
