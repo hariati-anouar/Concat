@@ -1396,7 +1396,7 @@ mod tests {
             text: "A phrase".to_owned(),
         };
         let timing = super::CaptionTiming::SourceMap {
-            clip: clip.clone(),
+            clip: clip.as_ref().clone(),
             source_start,
             window: crate::doc_view::dur_secs(
                 crate::doc_view::covered(&clip)
