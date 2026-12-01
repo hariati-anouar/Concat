@@ -83,18 +83,68 @@ pub enum CaptionsMsg {
     ExportSrtTo(PathBuf),
 }
 
-/// The clip a transcription is running over, as the finished segments
-/// need it: where it starts on the timeline and how fast it plays.
+/// How the timestamps Whisper returns map back onto the timeline.
+#[derive(Clone, Debug)]
+enum CaptionTiming {
+    /// A joined chain has one constant rate across all its split pieces.
+    Constant { start: f64, speed: f64 },
+    /// A single clip may have a keyed speed curve, or play in reverse.
+    SourceMap {
+        clip: Item,
+        source_start: f64,
+        window: f64,
+        reverse: bool,
+    },
+}
+
+/// The clip a transcription is running over, as the finished segments need it.
 #[derive(Clone, Debug)]
 struct Subject {
-    start: f64,
-    speed: f64,
+    timing: CaptionTiming,
     /// The look chosen when the run began.
     look: (f64, f64),
     /// The transcriber model, and the thirty-second windows whisper reads
     /// the sound in: what the run's timing is kept by.
     model: String,
     windows: f32,
+}
+
+/// A Whisper segment placed at its real timeline time, including keyed speed
+/// curves. Whisper timestamps are relative to the decoded source samples.
+fn caption_cue(segment: Segment, timing: &CaptionTiming) -> Option<Cue> {
+    let (start, len) = match timing {
+        CaptionTiming::Constant { start, speed } => (
+            doc_view::tick(*start + segment.start / speed),
+            doc_view::len(((segment.end - segment.start) / speed).max(0.2)),
+        ),
+        CaptionTiming::SourceMap {
+            clip,
+            source_start,
+            window,
+            reverse,
+        } => {
+            let source_at = |elapsed: f64| {
+                let source = if *reverse {
+                    source_start + window - elapsed
+                } else {
+                    source_start + elapsed
+                };
+                doc_view::tick(source)
+            };
+            let start = doc_view::timeline_at_source(clip, source_at(segment.start))?;
+            let end = doc_view::timeline_at_source(clip, source_at(segment.end))?;
+            let duration = doc_view::dur_secs(end - start);
+            if duration <= 0.0 {
+                return None;
+            }
+            (start, doc_view::len(duration.max(0.2)))
+        }
+    };
+    Some(Cue {
+        start,
+        len,
+        words: segment.text.trim().to_owned(),
+    })
 }
 
 /// Seconds whisper takes over one thirty-second window, per megabyte of
@@ -263,15 +313,7 @@ impl CaptionsPane {
                         let cues: Vec<Cue> = segments
                             .into_iter()
                             .filter(|segment| !segment.text.trim().is_empty())
-                            .map(|segment| Cue {
-                                start: doc_view::tick(
-                                    subject.start + segment.start / subject.speed,
-                                ),
-                                len: doc_view::len(
-                                    ((segment.end - segment.start) / subject.speed).max(0.2),
-                                ),
-                                words: segment.text.trim().to_owned(),
-                            })
+                            .filter_map(|segment| caption_cue(segment, &subject.timing))
                             .collect();
                         let count = cues.len();
                         let commands: Vec<Command> = place_captions(cues, look, base.as_ref())
@@ -625,6 +667,19 @@ impl CaptionsPane {
             );
             (doc_view::start_s(&clip), source_start, window)
         };
+        let timing = if chain.len() > 1 || doc_view::covered(&clip).is_none() {
+            CaptionTiming::Constant {
+                start: caption_start,
+                speed,
+            }
+        } else {
+            CaptionTiming::SourceMap {
+                clip: clip.clone(),
+                source_start: caption_source_start,
+                window,
+                reverse,
+            }
+        };
         let Some(media) = doc_view::media_of(studio.committed(), &clip).cloned() else {
             self.message = t("captions.clipHasNoFile");
             return;
@@ -674,8 +729,7 @@ impl CaptionsPane {
             (Stage::Working, windows * per_window),
         ]);
         self.subject = Some(Subject {
-            start: caption_start,
-            speed,
+            timing,
             look: self.look(),
             model,
             windows,
