@@ -1,0 +1,1 @@
+Temporary build-validation branch. This branch exists only to build and inspect Windows installers from commit bf8440f0198e854a70365d6d7cd6635fc42da70e; it is not a release branch.
