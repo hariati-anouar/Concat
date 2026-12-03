@@ -1,0 +1,13 @@
+name: Build validation installers
+
+on:
+  push:
+    branches:
+      - build/validation-installer
+
+jobs:
+  build:
+    name: Build installers from the validated speech-fix branch
+    uses: ./.github/workflows/build-app.yml
+    with:
+      ref: ${{ github.sha }}
