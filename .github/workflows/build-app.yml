@@ -1214,7 +1214,24 @@ jobs:
         shell: pwsh
         run: Remove-Item -Force -DeleteKey "Cert:\CurrentUser\My\$env:SIGNING_THUMBPRINT"
 
+      # Upload Windows installers separately so the setup.exe can be
+      # downloaded without the MSI.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.platform == 'windows'
+        with:
+          name: Concat-windows-${{ matrix.arch }}-setup
+          path: stage/*-setup.exe
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.platform == 'windows'
+        with:
+          name: Concat-windows-${{ matrix.arch }}-msi
+          path: stage/*.msi
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.platform != 'windows'
         with:
           name: Concat-${{ matrix.platform }}-${{ matrix.arch }}
           path: stage/*
