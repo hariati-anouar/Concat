@@ -1,0 +1,13 @@
+name: Build Auto Captions desktop installers
+
+on:
+  push:
+    branches:
+      - build/min-max-caption-installer
+
+jobs:
+  build:
+    name: Build desktop installers from the consolidated Auto Captions branch
+    uses: ./.github/workflows/build-app.yml
+    with:
+      ref: ${{ github.sha }}
