@@ -1,0 +1,13 @@
+name: Build Auto Captions desktop installers
+
+on:
+  push:
+    branches:
+      - build/autocaptions-0.2.14-desktop-2026-12-11
+
+jobs:
+  build:
+    name: Build desktop installers from latest Auto Captions branch
+    uses: ./.github/workflows/build-app.yml
+    with:
+      ref: ${{ github.sha }}
